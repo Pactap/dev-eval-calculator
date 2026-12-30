@@ -6,10 +6,9 @@ import {
   CategoryScale, LinearScale, RadialLinearScale,
   BarElement, LineElement, PointElement, ArcElement, Filler, Tooltip, Legend,
 } from "chart.js";
-import { sanitizePdfText as A, countWeekends, isWeekend, addDaysISO } from "./utils.js";
+import { sanitizePdfText as A, countWeekends, isWeekend, addDaysISO, istDate, sprintDigits } from "./utils.js";
 import { summarizeAvailability } from "./availability.js";
-import { validResults, hasAchieved } from "./analytics.js";
-import { compositionConfig, trendConfig, strengthsConfig, contributionConfig } from "./analyticsCharts.js";
+import { reportCharts } from "./analyticsCharts.js";
 import { APP_VERSION } from "./version.js";
 
 ChartJS.register(
@@ -21,17 +20,25 @@ ChartJS.register(
 /* ---- Palette (Fortune-500 restrained navy/slate) ---- */
 const NAVY = [30, 58, 138];
 const ACCENT = [29, 78, 216];
-const INK = [17, 24, 39];
-const MUTED = [100, 116, 139];
+const INK = [17, 38, 68];
+const MUTED = [74, 97, 134];
 const RULE = [226, 232, 240];
 const ALT = [246, 249, 252];
 const POS = [4, 120, 87];
 const NEG = [180, 35, 24];
 const WHITE = [255, 255, 255];
 
-const MARGIN = { top: 108, bottom: 62, left: 50, right: 50 };
+const MARGIN = { top: 101, bottom: 60, left: 36, right: 36 };
 
 /* ---- Formatting helpers ---- */
+export function reportFileName(sprints, devName, stamp, provisional = false) {
+  const name = devName ? A(devName).replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "") : "";
+  const first = sprintDigits(sprints[0].number);
+  const last = sprintDigits(sprints.at(-1).number);
+  const range = sprints.length === 1 ? `Sprint-${first}` : `Sprints-${first}-${last}`;
+  return ["Dev-Eval-Report", provisional && "Provisional", name, range, istDate(stamp)].filter(Boolean).join("-") + ".pdf";
+}
+
 function fmtDate(str) {
   if (!str) return "-";
   const [y, m, d] = String(str).split("-").map(Number);
@@ -46,7 +53,7 @@ const mult = (v) => (Number.isFinite(v) ? `${v.toFixed(2)}x` : "-");
 const dash = (v) => (v == null || v === "" ? "-" : A(v));
 
 /**
- * Generate a branded quarterly evaluation report as a PDF and trigger download.
+ * Return the exact bytes to register and download. Never render the document twice.
  * Throws on failure so the caller can surface an error to the user.
  */
 export function generateQuarterlyReportPDF(data) {
@@ -54,7 +61,7 @@ export function generateQuarterlyReportPDF(data) {
     quarterStart, quarterEnd, quarterBase, dailyCapacity, holidays = [],
     holidayNames = {}, restrictedHolidayPool = [],
     totalWorkingDays, dailyRate, config, sprints, sprintResults, summary,
-    reportMeta = {}, generatedAt,
+    reportMeta = {}, generatedAt, provisional, signed, shared,
   } = data;
 
   const doc = new jsPDF({ unit: "pt", format: "a4", compress: true });
@@ -62,35 +69,31 @@ export function generateQuarterlyReportPDF(data) {
   const contentW = pageW - MARGIN.left - MARGIN.right;
   const stamp = generatedAt || new Date();
   const genLabel = stamp.toLocaleString("en-US", {
-    day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
-  });
+    day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata",
+  }) + " IST";
 
   const periodLabel = `${fmtDate(quarterStart)}  -  ${fmtDate(quarterEnd)}`;
   const meta = reportMeta || {};
 
-  /* ---------- title + subject ---------- */
-  let y = MARGIN.top;
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
-  doc.setTextColor(...MUTED);
-  doc.text("DEVELOPER SPRINT EVALUATION", MARGIN.left, y, { charSpace: 1.4 });
-  y += 20;
-  doc.setTextColor(...INK);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(23);
-  doc.text("Quarterly Performance Report", MARGIN.left, y, { charSpace: -0.3 });
-  y += 20;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(10.5);
-  doc.setTextColor(...MUTED);
-  const subject = meta.devName
-    ? `Prepared for ${A(meta.devName)}${meta.empId ? `  |  Employee ID ${A(meta.empId)}` : ""}`
-    : `Evaluation period  ${periodLabel}`;
-  doc.text(clip(doc, subject, contentW), MARGIN.left, y);
-  y += 26;
+  const locked = sprints.filter(s => s.locked).length;
+  const open = sprints.length - locked;
+  const scope = `${locked} locked sprint${locked === 1 ? "" : "s"}` +
+    (open ? ` + ${open} open draft${open === 1 ? "" : "s"}` : "");
+  const range = sprints.length === 1 ? `Sprint ${sprintDigits(sprints[0].number)}`
+    : `Sprints ${sprintDigits(sprints[0].number)}-${sprintDigits(sprints.at(-1).number)}`;
+  const type = provisional ? "Provisional" : "Full";
 
-  /* ---------- section: report summary (identity) ---------- */
-  y = sectionTitle(doc, "Report Summary", y);
+  heading(doc, `${type} performance report`, MARGIN.top + 9, 21);
+  const subject = [meta.devName, meta.empId, periodLabel, range].filter(Boolean).join("   |   ");
+  doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(...MUTED);
+  doc.text(clip(doc, subject, contentW), MARGIN.left, MARGIN.top + 31);
+  scoreCallout(doc, data, scope, contentW);
+  sprintComparison(doc, data, contentW, `${locked} locked` + (open ? `  |  ${open} open` : ""));
+  addAnalyticsPages(doc, data, contentW, `${type} evaluation   |   ${scope}   |   ${range}`);
+  addOutlook(doc, data, contentW);
+
+  doc.addPage();
+  let y = sectionTitle(doc, "Appendix - Report Summary", MARGIN.top);
   const identity = [
     ["Developer", dash(meta.devName), "Employee ID", dash(meta.empId)],
     ["Financial Quarter", dash(meta.quarterLabel), "Date of joining", meta.doj ? fmtDate(meta.doj) : "-"],
@@ -100,7 +103,7 @@ export function generateQuarterlyReportPDF(data) {
   y = doc.lastAutoTable.finalY + 26;
 
   /* ---------- section: evaluation parameters ---------- */
-  y = sectionTitle(doc, "Evaluation Parameters", y);
+  y = sectionTitle(doc, provisional ? "Quarter Parameters and Completed Sprints" : "Evaluation Parameters", y);
   const avail = summarizeAvailability({ quarterStart, quarterEnd, holidays, holidayNames, restrictedHolidayPool, sprints });
   const holidayText = avail.companyHolidays.length
     ? `${avail.companyHolidays.length} (${avail.companyHolidays.map(h => fmtDate(h.date)).join(", ")})`
@@ -110,7 +113,8 @@ export function generateQuarterlyReportPDF(data) {
     ["Quarter end", fmtDate(quarterEnd), "Daily capacity", `${dailyCapacity} hrs/day`],
     ["Work week", "Mon-Fri (Sat/Sun excluded)", "Productive days", `${totalWorkingDays}`],
     ["Sprints evaluated", `${sprints.length}`, "Daily rate", n4(dailyRate)],
-    ["Available hours", `${(totalWorkingDays * dailyCapacity).toFixed(0)} hrs`, "Holidays", holidayText],
+    ["Days used", `${summary.tw} / ${totalWorkingDays}`, "Included base", n2(summary.tb)],
+    ["Quarter hours", `${(totalWorkingDays * dailyCapacity).toFixed(0)} hrs`, provisional ? "Sprint holidays" : "Holidays", holidayText],
   ];
   keyValueTable(doc, y, contentW, params);
   y = doc.lastAutoTable.finalY + 26;
@@ -143,14 +147,19 @@ export function generateQuarterlyReportPDF(data) {
     doc.setFontSize(8.5);
     doc.setTextColor(...MUTED);
     const noteLines = doc.splitTextToSize(A(note), contentW);
+    y = ensureSpace(doc, y, noteLines.length * 11);
     doc.text(noteLines, MARGIN.left, y);
     doc.setFont("helvetica", "normal");
     y += noteLines.length * 11 + 20;
   }
 
   /* ---------- section: weighting model ---------- */
-  y = ensureSpace(doc, y, 120);
+  y = ensureSpace(doc, y, 252);
   y = sectionTitle(doc, "Weighting Model", y);
+  y = paragraph(doc, [
+    "The daily rate is the quarter base divided by productive days. Each sprint receives that rate times its productive days in the quarter. Each parameter earns its allocation times the band multiplier.",
+    "Locked sprints retain the allocations and multipliers shown in Sprint Detail, even if the current weights below have changed.",
+  ].join(" "), y, contentW) + 6;
   const w = config.weights;
   autoTable(doc, {
     startY: y,
@@ -165,61 +174,12 @@ export function generateQuarterlyReportPDF(data) {
     foot: [["Total", `${(Object.values(w).reduce((a, b) => a + (Number(b) || 0), 0) * 100).toFixed(0)}%`]],
     ...tableTheme(),
     columnStyles: { 1: { halign: "right", cellWidth: 90 } },
-    tableWidth: contentW * 0.62,
+    tableWidth: contentW,
   });
   y = doc.lastAutoTable.finalY + 26;
 
-  /* ---------- section: quarterly rollup ---------- */
-  y = ensureSpace(doc, y, 160);
-  y = sectionTitle(doc, "Quarterly Rollup", y);
-
-  const delta = summary.ta - summary.tb;
-  const pctOfBase = quarterBase > 0 ? (summary.ta / quarterBase) * 100 : 0;
-  y = scoreCallout(doc, {
-    y, contentW,
-    achieved: summary.ta, base: summary.tb, delta,
-    pctOfBase, daysUsed: summary.tw, totalDays: totalWorkingDays,
-  });
-  y += 16;
-
-  const rollupBody = rows(sprintResults.map((r, i) => {
-    const s = sprints[i];
-    const period = `${fmtDate(s.startDate)} - ${fmtDate(s.endDate)}`;
-    const days = r.leaks ? `${r.wdInQuarter} / ${r.wdTotal}` : `${r.wd}`;
-    let status = s.locked ? "Locked" : "Open";
-    if (r.noActivity) status = "No activity";
-    return [
-      r.name || `Sprint ${i + 1}`,
-      period, days, n2(r.bp),
-      r.wdTotal > 0 ? n2(r.total) : "-",
-      status,
-    ];
-  }));
-  autoTable(doc, {
-    startY: y,
-    margin: MARGIN,
-    head: [["Sprint", "Period", "Days (qtr/total)", "Base", "Achieved", "Status"]],
-    body: rollupBody,
-    foot: [["Total", "", `${summary.tw} / ${totalWorkingDays}`, n2(summary.tb), n2(summary.ta), ""]],
-    ...tableTheme(),
-    columnStyles: {
-      0: { fontStyle: "bold", cellWidth: 92 },
-      2: { halign: "center" },
-      3: { halign: "right" },
-      4: { halign: "right", fontStyle: "bold" },
-      5: { halign: "center" },
-    },
-    didParseCell: (hook) => {
-      if (hook.section === "body" && hook.column.index === 4) {
-        const r = sprintResults[hook.row.index];
-        if (r && r.wdTotal > 0) hook.cell.styles.textColor = r.total >= r.bp ? POS : NEG;
-      }
-    },
-  });
-  y = doc.lastAutoTable.finalY + 30;
-
   /* ---------- section: per-sprint detail ---------- */
-  y = ensureSpace(doc, y, 70);
+  y = ensureSpace(doc, y, 302);
   y = sectionTitle(doc, "Sprint Detail", y);
 
   sprintResults.forEach((r, i) => {
@@ -230,7 +190,7 @@ export function generateQuarterlyReportPDF(data) {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
     doc.setTextColor(...NAVY);
-    doc.text(clip(doc, `${i + 1}.  ${r.name || `Sprint ${i + 1}`}`, contentW), MARGIN.left, y);
+    doc.text(clip(doc, r.name, contentW), MARGIN.left, y);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(...MUTED);
@@ -243,7 +203,7 @@ export function generateQuarterlyReportPDF(data) {
     // inputs line (wraps if long so it never runs past the right margin)
     const inputs = [
       `Completed ${num(s.completedHours)}h`, `Collab ${num(s.collaborationHours)}h`,
-      `Tickets Marked Closed ${num(s.closedTickets)}`, `Tickets Assigned ${num(s.assignedTickets)}`,
+      `Tickets Assigned ${num(s.assignedTickets)}`, `Tickets Marked Closed ${num(s.closedTickets)}`,
       `Tickets Reopened ${num(s.reopenedTickets)}`,
       `Grade ${dash(s.codeQuality)}`,
     ].join("   |   ");
@@ -256,9 +216,7 @@ export function generateQuarterlyReportPDF(data) {
 
     // Non-working days inside this sprint's counted window (weekends + company
     // holidays + restricted holiday) — the same breakdown shown in the workspace.
-    const prevEnd = i > 0 ? sprints[i - 1].endDate : "";
-    const shares = Boolean(s.startDate && prevEnd && s.startDate === prevEnd);
-    const effStart = shares ? addDaysISO(s.startDate, 1) : s.startDate;
+    const effStart = s.sharesStartBoundary ? addDaysISO(s.startDate, 1) : s.startDate;
     if (s.startDate && s.endDate) {
       const sprintHols = (holidays || []).filter(d => d >= effStart && d <= s.endDate).sort();
       const parts = [`Weekends ${countWeekends(effStart, s.endDate)}`];
@@ -312,20 +270,11 @@ export function generateQuarterlyReportPDF(data) {
     y += 26;
   });
 
-  /* ---------- performance analytics charts (curated four) ---------- */
-  try {
-    addAnalyticsPage(doc, contentW, sprintResults);
-  } catch (err) {
-    // Charts are a nice-to-have; never let a rendering hiccup abort the whole report.
-    console.error("Analytics charts skipped in PDF:", err);
-  }
-
   /* ---------- header + footer on every page ---------- */
-  paintChrome(doc, { genLabel, meta });
+  const status = !signed ? "UNSIGNED" : shared ? "ADMIN SIGNED | Verify PDF in calculator" : "LOCAL ADMIN | Verify in original browser";
+  paintChrome(doc, { genLabel, meta, status, provisional });
 
-  const namePart = meta.devName ? A(meta.devName).replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "") : "";
-  const datePart = (quarterStart || "report").replace(/[^0-9-]/g, "");
-  doc.save(`Dev-Eval-Report-${[namePart, datePart].filter(Boolean).join("-") || "quarter"}.pdf`);
+  return { blob: doc.output("blob"), filename: reportFileName(sprints, meta.devName, stamp, provisional) };
 }
 
 /* ---- building blocks ---- */
@@ -395,6 +344,152 @@ function ensureSpace(doc, y, needed) {
   return y;
 }
 
+function heading(doc, title, y, size = 14) {
+  doc.setFont("helvetica", "bold").setFontSize(size).setTextColor(...INK);
+  doc.text(title, MARGIN.left, y);
+}
+
+function paragraph(doc, text, y, width) {
+  doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(...MUTED);
+  for (const line of doc.splitTextToSize(A(text), width)) {
+    y = ensureSpace(doc, y, 4);
+    doc.text(line, MARGIN.left, y);
+    y += 14;
+  }
+  return y;
+}
+
+const difference = value => Math.abs(value) < 0.005 ? "0.00" : (value > 0 ? "+" : "") + n2(value);
+const tone = value => value < 0 ? NEG : value > 0 ? POS : INK;
+
+function scoreCallout(doc, { summary, sprints, sprintResults }, scope, width) {
+  const { ta, tb } = summary;
+  const x = MARGIN.left + 17;
+  const y = MARGIN.top + 49;
+  doc.setFillColor(...INK).roundedRect(MARGIN.left, y, width, 135, 10, 10, "F");
+  doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(...WHITE);
+  doc.text("Points earned / included base", x, y + 32);
+  doc.setFont("helvetica", "bold").setFontSize(31);
+  const earnedWidth = Math.min(144, doc.getTextWidth(n2(ta)));
+  doc.text(n2(ta), x, y + 69, { horizontalScale: earnedWidth / doc.getTextWidth(n2(ta)) });
+  doc.setFontSize(14).setTextColor(209, 224, 249);
+  doc.text(`/ ${n2(tb)}`, x + earnedWidth + 8, y + 69);
+  const delta = ta - tb;
+  const margin = tb <= 0 ? "No base allocated" : Math.abs(delta) < 0.005 ? "At base"
+    : `${n2(Math.abs(delta))} points ${delta < 0 ? "below" : "above"} base`;
+  doc.setFontSize(11).setTextColor(...(delta < 0 ? [255, 196, 139] : [101, 235, 211]));
+  doc.text(margin, x, y + 90);
+  doc.setFont("helvetica", "normal").setFontSize(9.5).setTextColor(209, 224, 249);
+  doc.text(tb > 0 ? `${scope}  |  ${pct(100 * ta / tb)} of base` : scope, x, y + 111);
+
+  // Plot the actual base for each sprint, including uneven allocations.
+  const values = sprintResults.flatMap(r => [r.bp, r.total]);
+  const min = Math.min(...values);
+  const span = Math.max(...values) - min;
+  const plotY = value => y + 78 - (span ? (value - min) / span : 0.5) * 45;
+  const count = sprints.length;
+  const step = 184 / Math.max(1, count - 1);
+  const labelStep = Math.ceil(42 / step);
+  const plotX = i => MARGIN.left + width - 131 + (i - (count - 1) / 2) * step;
+  doc.setDrawColor(140, 163, 191).setLineWidth(1).setLineDashPattern([3, 3], 0);
+  const base = sprintResults[0].bp;
+  if (sprintResults.every(r => r.bp === base)) {
+    const target = plotY(base);
+    const right = MARGIN.left + width - 24;
+    doc.line(right - 214, target, right, target);
+    const label = `Base ${+n2(base)}`;
+    doc.setFontSize(8.5).text(label, right + 4, y + 14, { align: "right" });
+    const key = right - doc.getTextWidth(label);
+    doc.line(key - 17, y + 11, key, y + 11);
+  } else {
+    for (let i = 1; i < count; i++) {
+      doc.line(plotX(i - 1), plotY(sprintResults[i - 1].bp), plotX(i), plotY(sprintResults[i].bp));
+    }
+  }
+  doc.setLineDashPattern([], 0);
+  sprintResults.forEach((r, i) => {
+    const px = plotX(i), py = plotY(r.total);
+    const color = sprints[i].locked ? [125, 211, 252] : [255, 208, 138];
+    if (i) {
+      const draft = !sprints[i].locked || !sprints[i - 1].locked;
+      doc.setDrawColor(...color).setLineWidth(2.2).setLineDashPattern(draft ? [4, 3] : [], 0);
+      doc.line(plotX(i - 1), plotY(sprintResults[i - 1].total), px, py);
+      doc.setLineDashPattern([], 0);
+    }
+    doc.setFillColor(...color).setDrawColor(...INK).setLineWidth(1).circle(px, py, Math.min(3.2, step / 3), "FD");
+    if (i !== count - 1 && (i % labelStep || i + labelStep >= count)) return;
+    doc.setFont("helvetica", "bold").setFontSize(9).setTextColor(...WHITE);
+    const score = String(+r.total.toFixed(1));
+    if (step >= 30 && doc.getTextWidth(score) <= 38) {
+      doc.text(score, px, py + (r.total < r.bp ? 14 : -9), { align: "center" });
+    }
+    doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...color);
+    doc.text(sprintDigits(sprints[i].number) + (sprints[i].locked ? "" : " open"), px, y + 112, { align: "center" });
+  });
+}
+
+function sprintComparison(doc, { sprints, sprintResults, insights, summary }, width, counts) {
+  heading(doc, "What shaped the score", 313);
+  let y = paragraph(doc, insights.explanation, 333, width * 0.82) + 11;
+  const { drivers } = insights;
+  const peak = Math.max(0.01, ...drivers.map(d => Math.abs(d.delta)));
+  const col = (width + 14) / Math.max(1, drivers.length);
+  drivers.forEach(({ label, delta }, i) => {
+    const x = MARGIN.left + i * col;
+    doc.setFont("helvetica", "normal").setFontSize(9.5).setTextColor(...MUTED).text(A(label), x, y);
+    doc.setFont("helvetica", "bold").setFontSize(14).setTextColor(...tone(delta));
+    doc.text(`${difference(delta)} pts`, x, y + 20);
+    doc.setFillColor(...RULE).roundedRect(x, y + 30, col - 14, 4, 2, 2, "F");
+    const mid = x + (col - 14) / 2;
+    doc.setFillColor(...tone(delta)).rect(mid, y + 30, (col - 14) * 0.46 * delta / peak, 4, "F");
+    doc.setDrawColor(...MUTED).setLineWidth(0.6).line(mid, y + 28, mid, y + 36);
+  });
+  y += drivers.length ? 65 : 8;
+  heading(doc, "Sprint comparison", y);
+  doc.setFont("helvetica", "normal").setFontSize(9.5).setTextColor(...MUTED);
+  doc.text(counts, MARGIN.left + width, y, { align: "right" });
+  const low = Math.min(0, ...sprintResults.map(r => r.total));
+  const high = Math.max(0.01, ...sprintResults.flatMap(r => [r.bp, r.total]));
+  autoTable(doc, {
+    startY: y + 13, margin: MARGIN, theme: "plain", showFoot: "lastPage",
+    head: [["Sprint", "Status", "Score vs base", "Base", "Earned", "Difference"]],
+    body: rows(sprintResults.map((r, i) => [
+      [sprintDigits(sprints[i].number), sprints[i].nickname].filter(Boolean).join("  "),
+      sprints[i].locked ? "Locked" : "Open", r.bp > 0 ? "" : "-",
+      n2(r.bp), n2(r.total), difference(r.total - r.bp),
+    ])),
+    foot: [["Total", "", "", n2(summary.tb), n2(summary.ta), difference(summary.ta - summary.tb)]],
+    styles: { fontSize: 10, textColor: INK, cellPadding: sprints.length > 4 ? 5 : 8, halign: "right", valign: "middle" },
+    headStyles: { fillColor: ALT, textColor: MUTED, fontSize: 9, fontStyle: "normal" },
+    footStyles: { fillColor: ALT, textColor: INK, fontStyle: "bold" },
+    bodyStyles: { lineWidth: { bottom: 0.6 }, lineColor: RULE },
+    columnStyles: {
+      0: { halign: "left", overflow: "ellipsize" }, 1: { cellWidth: 60 },
+      2: { cellWidth: 115 }, 3: { cellWidth: 65 }, 4: { cellWidth: 65, fontStyle: "bold" }, 5: { cellWidth: 88 },
+    },
+    didParseCell({ section, cell, column }) {
+      if (column.index === 0) cell.styles.halign = "left";
+      if (column.index === 5 && section !== "head") cell.styles.textColor = tone(Number(cell.raw));
+      if (cell.raw === "Open") cell.styles.textColor = [166, 73, 0];
+    },
+    didDrawCell({ section, row, cell, column }) {
+      if (section !== "body" || column.index !== 2 || cell.raw) return;
+      const unit = (cell.width - 16) / (high - low);
+      const zero = cell.x + 8 - low * unit;
+      const cy = cell.y + cell.height / 2;
+      const { total, bp } = sprintResults[row.index];
+      doc.setFillColor(...RULE).roundedRect(cell.x + 8, cy - 3.5, cell.width - 16, 7, 2, 2, "F");
+      doc.setFillColor(...(total < 0 ? NEG : ACCENT)).rect(zero, cy - 3.5, total * unit, 7, "F");
+      doc.setDrawColor(...INK).setLineWidth(1.5).line(zero + bp * unit, cy - 6, zero + bp * unit, cy + 6);
+    },
+  });
+  y = ensureSpace(doc, doc.lastAutoTable.finalY + 17, 94);
+  y = paragraph(doc, insights.comparison, y, width * 0.82) + 10;
+  doc.setDrawColor(...RULE).setLineWidth(1).line(MARGIN.left, y, MARGIN.left + width, y);
+  heading(doc, "What to review", y + 20, 12);
+  paragraph(doc, insights.review, y + 38, width);
+}
+
 /* ---- Analytics charts (rendered off-screen to PNG, embedded in the report) ---- */
 const CHART_RENDER = 2;    // canvas pixels per PDF point (crisp on print)
 const CHART_FONT_SCALE = 1.6;
@@ -417,99 +512,82 @@ function chartPng(config, w, h) {
   return url;
 }
 
-// A dedicated "Performance Analytics" page with the curated four charts (2x2).
-// Skipped entirely when there is nothing meaningful to plot.
-function addAnalyticsPage(doc, contentW, sprintResults) {
-  const vr = validResults(sprintResults);
-  if (!hasAchieved(vr)) return;
+function addAnalyticsPages(doc, { sprintResults, sprints, insights }, width, scope) {
+  const charts = reportCharts(sprintResults, sprints, false, { scale: CHART_FONT_SCALE, animate: false });
+  const half = (width - 16) / 2;
+  const panel = (i, x, y, w = half) => {
+    const { title, config, empty } = charts[i];
+    doc.setDrawColor(...RULE).setLineWidth(1).line(x, y, x + w, y);
+    doc.setFont("helvetica", "bold").setFontSize(12).setTextColor(...INK).text(A(title), x, y + 24);
+    let message = empty;
+    if (config) {
+      try {
+        const png = chartPng(config, Math.round(w * CHART_RENDER), 342);
+        doc.addImage(png, "PNG", x, y + 34, w, 171);
+        message = "";
+      } catch (err) {
+        console.error(`Could not render ${title}`, err);
+        message = "Chart unavailable. See Sprint Detail for the underlying values.";
+      }
+    }
+    doc.setFont("helvetica", "normal").setFontSize(9.5).setTextColor(...MUTED);
+    if (message) doc.text(doc.splitTextToSize(A(message), w), x, y + 55);
+    if (config) doc.text(doc.splitTextToSize(A(insights.captions[i]), w), x, y + 228, { lineHeightFactor: 1.4 });
+  };
+  const left = MARGIN.left;
+  const right = left + half + 16;
+  doc.addPage();
+  heading(doc, "Score breakdown", MARGIN.top + 4);
+  paragraph(doc, scope, 123, width);
+  paragraph(doc, charts[0].config ? "The dashed base line shows the target for each sprint. Scores use each sprint's own allocation."
+    : "The score charts need activity that earns points.", 143, width);
+  panel(0, left, 163);
+  panel(1, right, 163);
+  panel(2, left, 438);
+  panel(3, right, 438);
 
   doc.addPage();
-  const y0 = sectionTitle(doc, "Performance Analytics", MARGIN.top);
-  const opts = { scale: CHART_FONT_SCALE, animate: false };
-  const charts = [
-    ["Score Composition (points per sprint)", compositionConfig(vr, false, opts)],
-    ["Achieved vs Target", trendConfig(vr, false, opts)],
-    ["Strengths - avg multiplier by parameter", strengthsConfig(vr, false, opts)],
-    ["Score Contribution", contributionConfig(vr, false, opts)],
-  ];
-  // Each chart sits in its own bordered card: caption band, a rule, then the plot,
-  // with even padding and gutters so the four read as cleanly separated panels.
-  const gutter = 20;          // space between the two columns
-  const rowGap = 22;          // space between the two rows
-  const pad = 12;             // inner padding of each card
-  const capH = 22;            // caption band height
-  const cardW = (contentW - gutter) / 2;
-  const imgW = cardW - pad * 2;
-  const imgH = Math.round(imgW * 0.62);
-  const cardH = capH + imgH + pad;
-
-  charts.forEach(([title, cfg], i) => {
-    const cx = MARGIN.left + (i % 2) * (cardW + gutter);
-    const cy = y0 + Math.floor(i / 2) * (cardH + rowGap);
-
-    // card outline
-    doc.setDrawColor(...RULE);
-    doc.setLineWidth(0.75);
-    doc.roundedRect(cx, cy, cardW, cardH, 5, 5, "S");
-
-    // caption + separator rule under it
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...INK);
-    doc.text(clip(doc, A(title), imgW), cx + pad, cy + 14, { charSpace: 0.2 });
-    doc.setDrawColor(...RULE);
-    doc.line(cx + pad, cy + capH, cx + cardW - pad, cy + capH);
-
-    // plot, padded inside the card
-    const img = chartPng(cfg, Math.round(imgW * CHART_RENDER), Math.round(imgH * CHART_RENDER));
-    doc.addImage(img, "PNG", cx + pad, cy + capH + 5, imgW, imgH);
-  });
+  heading(doc, "Hours and tickets", MARGIN.top + 4);
+  paragraph(doc, scope, 123, width);
+  paragraph(doc, "Hours include completed work and collaboration. Efficiency measures tickets marked closed as a share of tickets assigned.", 143, width * 0.8);
+  panel(4, left, 178, width);
+  panel(5, left, 451);
+  panel(6, right, 451);
 }
 
-function scoreCallout(doc, { y, contentW, achieved, base, delta, pctOfBase, daysUsed, totalDays }) {
-  const h = 88;
-  const x = MARGIN.left;
-  doc.setFillColor(...NAVY);
-  doc.roundedRect(x, y, contentW, h, 10, 10, "F");
-
-  const pad = 22;
-  doc.setTextColor(191, 205, 240);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
-  doc.text("ACHIEVED SCORE", x + pad, y + 27, { charSpace: 1 });
-  doc.setTextColor(...WHITE);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(34);
-  doc.text(n2(achieved), x + pad, y + 66, { charSpace: -0.5 });
-
-  const statsX = x + 205;
-  // faint vertical divider
-  doc.setDrawColor(86, 112, 170);
-  doc.setLineWidth(0.5);
-  doc.line(statsX - 22, y + 18, statsX - 22, y + h - 18);
-
-  const stats = [
-    ["Base", n2(base)],
-    ["Delta vs base", `${delta >= 0 ? "+" : ""}${n2(delta)}`],
-    ["% of base", `${pctOfBase.toFixed(0)}%`],
-    ["Days used", `${daysUsed} / ${totalDays}`],
-  ];
-  const colW = (contentW - (statsX - x) - pad) / stats.length;
-  stats.forEach(([label, val], i) => {
-    const cx = statsX + i * colW;
-    doc.setTextColor(191, 205, 240);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.text(A(label.toUpperCase()), cx, y + 36, { charSpace: 0.5 });
-    doc.setTextColor(...WHITE);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(15);
-    doc.text(A(val), cx, y + 60);
-  });
-  return y + h;
+function addOutlook(doc, { insights, reportMeta, signed, shared, verificationUrl, verificationQr }, width) {
+  doc.addPage();
+  heading(doc, "Performance outlook", MARGIN.top + 4, 18);
+  let y = 140;
+  for (const [label, text] of [
+    ["Growth", insights.growth],
+    ["Consistency", insights.consistency],
+    ["Quarter estimate", insights.forecast],
+    ["Points needed", insights.recovery],
+    ["Data to check", insights.warnings.join("\n")],
+    ["Manager observations", reportMeta?.observations],
+    ["Development goals", reportMeta?.goals],
+  ]) {
+    if (!text?.trim()) continue;
+    y = ensureSpace(doc, y, 40);
+    heading(doc, label, y, 12);
+    y = paragraph(doc, text.trim().replace(/\n{3,}/g, "\n\n"), y + 17, width) + 15;
+  }
+  y = ensureSpace(doc, y, 80);
+  doc.setDrawColor(...RULE).setLineWidth(1).line(MARGIN.left, y - 12, MARGIN.left + width, y - 12);
+  heading(doc, "Report verification", y + 8, 12);
+  const instructions = !signed ? "This report is unsigned. It has no Admin signature to verify."
+    : shared ? "Open the verifier and select the original PDF. Only a matching file fingerprint confirms the Admin signature."
+    : "Select this PDF in the calculator's verifier in the original browser profile. The signature is stored locally.";
+  paragraph(doc, instructions, y + 26, width - 85);
+  if (shared && verificationUrl) {
+    if (verificationQr) doc.addImage(verificationQr, "PNG", MARGIN.left + width - 72, y - 3, 72, 72);
+    doc.setTextColor(...ACCENT);
+    doc.textWithLink(clip(doc, verificationUrl, width - 85), MARGIN.left, y + 60, { url: verificationUrl });
+  }
 }
 
-function paintChrome(doc, { genLabel, meta = {} }) {
+function paintChrome(doc, { genLabel, meta = {}, status, provisional }) {
   const pages = doc.internal.getNumberOfPages();
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -517,8 +595,8 @@ function paintChrome(doc, { genLabel, meta = {} }) {
     doc.setPage(p);
 
     /* header */
-    const hy = 44;
-    doc.setFillColor(...NAVY);
+    const hy = 52;
+    doc.setFillColor(...ACCENT);
     doc.roundedRect(MARGIN.left, hy - 16, 26, 26, 5, 5, "F");
     doc.setTextColor(...WHITE);
     doc.setFont("helvetica", "bold");
@@ -528,7 +606,7 @@ function paintChrome(doc, { genLabel, meta = {} }) {
     doc.setTextColor(...INK);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
-    doc.text("Performance Evaluation Centre", MARGIN.left + 36, hy - 3);
+    doc.text(provisional ? "Performance Evaluation Centre | PROVISIONAL" : "Performance Evaluation Centre", MARGIN.left + 36, hy - 3);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
     doc.setTextColor(...MUTED);
@@ -536,7 +614,7 @@ function paintChrome(doc, { genLabel, meta = {} }) {
     const headerRight = meta.devName
       ? `${A(meta.devName)}${meta.empId ? `  |  ${A(meta.empId)}` : ""}`
       : "Developer Sprint Evaluation";
-    doc.text(headerRight, MARGIN.left + 36, hy + 8);
+    doc.text(clip(doc, headerRight, pageW - MARGIN.left - MARGIN.right - 190), MARGIN.left + 36, hy + 8);
 
     doc.setFontSize(8);
     doc.setTextColor(...MUTED);
@@ -547,12 +625,12 @@ function paintChrome(doc, { genLabel, meta = {} }) {
     doc.line(MARGIN.left, hy + 20, pageW - MARGIN.right, hy + 20);
 
     /* footer */
-    const fy = pageH - 30;
+    const fy = pageH - 27;
     doc.setDrawColor(...RULE);
     doc.line(MARGIN.left, fy - 10, pageW - MARGIN.right, fy - 10);
     doc.setFontSize(7.5);
     doc.setTextColor(...MUTED);
-    doc.text("Confidential - Internal Use Only", MARGIN.left, fy);
+    doc.text(`Confidential | ${status}`, MARGIN.left, fy);
     doc.text(`Page ${p} of ${pages}`, pageW / 2, fy, { align: "center" });
     doc.text(`Performance Evaluation Centre v${APP_VERSION}`, pageW - MARGIN.right, fy, { align: "right" });
   }

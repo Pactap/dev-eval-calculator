@@ -3,6 +3,7 @@ import { DEFAULT_CONFIG } from "./constants.js";
 import { reviveConfig } from "./configValidation.js";
 import { loadLedger, saveLedger, recordRh, clearRh } from "./restrictedHolidays.js";
 import { verifyLocalPasskey } from "./localPasskey.js";
+import { fingerprint, localReport } from "./reportSignatures.js";
 import { useNotify } from "./notify.jsx";
 
 const STORAGE_KEY = "devEvalConfig.v1";
@@ -26,7 +27,7 @@ async function api(path, { method = "GET", key, body, etag } = {}) {
     body: JSON.stringify(body),
   });
   const revision = response.headers.get("ETag");
-  if (response.ok && !revision) throw new Error("Shared API did not supply a revision.");
+  if (response.ok && !revision && !path.startsWith("/reports/")) throw new Error("Shared API did not supply a revision.");
   return { response, revision };
 }
 
@@ -127,6 +128,22 @@ export function ConfigProvider({ children }) {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [config, unlocked, notify]);
 
+  const reportSignature = async (file, action) => {
+    const registering = action === "register";
+    if (registering && !unlocked) throw new Error("Unlock Admin to sign reports.");
+    const sha256 = await fingerprint(file);
+    if (!CONFIG_API) return localReport(sha256, registering);
+    const key = registering ? session.current?.key : undefined;
+    if (registering && !key) throw new Error("Unlock Admin to sign reports.");
+    const { response } = await api("/reports/" + action, { method: "POST", key, body: { sha256 } });
+    if (response.status === 401) throw new Error("Lock and unlock Admin with the current passkey.");
+    if (response.status === 429) throw new Error("Too many requests. Try again in a minute.");
+    if (!response.ok) throw new Error("The report registry is unavailable. Try again later.");
+    const { verified } = await response.json();
+    if (typeof verified !== "boolean") throw new Error("Invalid report registry response.");
+    return verified;
+  };
+
   const rhUsage = useCallback((devKey, year) => {
     if (!devKey || !year) return null;
     return rhLedger[devKey]?.[year] || null;
@@ -200,7 +217,7 @@ export function ConfigProvider({ children }) {
       config, reset,
       updateWeights, updateKey,
       exportJson, importJson,
-      configApiEnabled: !!CONFIG_API, configSync,
+      configApiEnabled: !!CONFIG_API, configSync, reportSignature,
       unlocked, unlock, lock,
       rhUsage, claimRh, releaseRh, rhWritable, rhLedger, replaceRhLedger,
     }}>

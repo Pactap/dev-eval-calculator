@@ -1,4 +1,5 @@
-import { formatDate, addDaysISO, isWeekend, countWeekends } from "../utils.js";
+import { useState } from "react";
+import { formatDate, addDaysISO, isWeekend, countWeekends, sprintDigits } from "../utils.js";
 import { useConfig } from "../configStore.jsx";
 import { Pill } from "./Pill.jsx";
 import { MetricSection } from "./MetricSection.jsx";
@@ -22,6 +23,12 @@ export function SprintCard({
   ];
 
   const s = sprint;
+  const [digits, setDigits] = useState(null);
+  const number = sprintDigits(s.number);
+  const finishNumber = (value) => {
+    setDigits(null);
+    if (value && Number(value) !== s.number) onUpdate("number", Number(value));
+  };
   const sw = sprintWithWD;
   const r = result;
   const hasInput = r.wdTotal > 0;
@@ -99,8 +106,8 @@ export function SprintCard({
         return {
           children: (
             <div className="metric__inputs">
-              {numberField("Tickets Marked Closed", "closedTickets")}
               {numberField("Tickets Assigned", "assignedTickets")}
+              {numberField("Tickets Marked Closed", "closedTickets")}
             </div>
           ),
           resultDisplay: hasInput ? (
@@ -136,15 +143,34 @@ export function SprintCard({
     <article className={cardClass}>
       <div className="sprint-card__header">
         <div className="sprint-card__identity">
-          <span className={`sprint-card__number${isLocked ? " sprint-card__number--locked" : ""}`}>{index + 1}</span>
           <div className="sprint-card__title-block">
             <div className="sprint-card__name-row">
-              <input type="text" aria-label={`Sprint ${index + 1} name`} value={s.name} placeholder={`Sprint ${index + 1}`} disabled={isLocked}
-                className={`sprint-card__name${isLocked ? " sprint-card__name--locked" : ""}`}
-                onChange={e => onUpdate("name", e.target.value)} />
+              <label className="sprint-card__name">
+                Sprint
+                <input className="sprint-card__number" aria-label={`Sprint number, row ${index + 1}`}
+                  type="text" inputMode="numeric" pattern="[0-9]{1,3}" value={digits ?? number}
+                  title={index === 0 ? "Renumbers the following unlocked sprints" : "Enter 1 to 3 digits"}
+                  disabled={isLocked} onFocus={e => e.target.select()}
+                  onChange={e => {
+                    const value = e.target.value;
+                    if (!/^\d{0,3}$/.test(value)) return;
+                    if (value.length === 3) finishNumber(value);
+                    else setDigits(value);
+                  }}
+                  onBlur={() => finishNumber(digits)}
+                  onKeyDown={e => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                    if (e.key === "Escape") setDigits(null);
+                  }} />
+              </label>
               {s.draft && !isLocked && <span className="sprint-card__draft-badge">Draft</span>}
             </div>
-            <span className="sprint-card__meta">{isLocked ? "Locked sprint" : s.draft ? "Auto-generated draft" : "Open sprint"}</span>
+            {(!isLocked || s.nickname) && (
+              <input type="text" className="sprint-card__nickname" aria-label={`Sprint ${number} nickname`}
+                placeholder="Add nickname (optional)" value={s.nickname} disabled={isLocked}
+                onChange={e => onUpdate("nickname", e.target.value)} />
+            )}
+            {isLocked && <span className="sprint-card__meta">Locked sprint</span>}
           </div>
         </div>
         <div className="sprint-card__actions">

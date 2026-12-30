@@ -74,7 +74,8 @@ let _sprintId = 0;
 export function createSprint(overrides = {}) {
   return {
     id: ++_sprintId,
-    name: "",
+    number: 1,
+    nickname: "",
     workingDays: "",
     completedHours: "",
     collaborationHours: "",

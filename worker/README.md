@@ -1,6 +1,6 @@
-# Shared configuration and restricted holidays
+# Shared configuration, restricted holidays and report signatures
 
-The optional Cloudflare Worker serves two documents from one SQLite-backed Durable Object. The scoring configuration is public. The restricted-holiday ledger contains private developer usage. Scores and PDFs stay in the browser.
+The optional Cloudflare Worker uses one SQLite-backed Durable Object for public scoring configuration, private restricted-holiday usage and report signatures. Scores and PDFs stay in the browser.
 
 ## Test locally
 
@@ -15,7 +15,7 @@ Tests use in-memory bindings and a test-only passkey. A production preview can c
 
 ## HTTP API
 
-Use HTTPS. Send `Content-Type: application/json` on every write. Each document and each PUT body is limited to 1 MiB. POST bodies are limited to 16 KiB.
+Use HTTPS and send `Content-Type: application/json` for POST and PUT. Each configuration or ledger document and each PUT body is limited to 1 MiB. Holiday POST bodies are limited to 16 KiB and report POST bodies to 128 bytes.
 
 | Method and path | Access | Behavior |
 | --- | --- | --- |
@@ -25,6 +25,14 @@ Use HTTPS. Send `Content-Type: application/json` on every write. Each document a
 | `PUT /rh` | Admin | Replaces the full ledger. Requires `If-Match` and the developer-to-year map as the body. |
 | `POST /rh/claim` | Admin | Claims a date with `{ devKey, year, entry }`. Supply `previous` to move an existing claim. |
 | `POST /rh/release` | Admin | Releases the recorded date with `{ devKey, year, date }`. All three fields are required. |
+| `POST /reports/register` | Admin | Signs a PDF fingerprint or verifies the existing signature on a repeat request. |
+| `POST /reports/verify` | Public | Checks a fingerprint against the stored signature without creating a record. |
+
+### Report signatures
+
+Both report endpoints accept only `{ "sha256": "<64 lowercase hexadecimal characters>" }` and return `{ "verified": true }` or `{ "verified": false }`. They use no document revision or ETag. Never send a PDF, filename or employee details. The client downloads a signed report only after successful verification. Unsigned exports bypass both endpoints.
+
+The first registration generates a separate ECDSA P-256 signing key pair in Durable Object storage. Preserve this object and its signature records across updates. Rotating `ADMIN_PASSKEY` leaves the signing keys intact. See [Security](../SECURITY.md#report-verification) for what verification establishes.
 
 ### Access
 
@@ -32,11 +40,11 @@ Send the shared Admin passkey in `X-Passkey` for protected requests. It grants a
 
 `ALLOWED_ORIGINS` is a comma-separated list of exact browser origins. The default is `https://pactap.github.io`. Include the scheme and any nonstandard port, and omit paths and trailing slashes. The Worker handles `OPTIONS` preflight. Clients without an `Origin` header can call the API and must authenticate for protected routes.
 
-The Worker calls `AUTH_LIMITER` on **every protected request** before checking the passkey. It returns `429` when throttled and `503` if the limiter is unavailable. The configured limit is approximately 30 requests per minute per IP at each Cloudflare location. Users sharing a public IP share that allowance. [Cloudflare rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/#locality)
+The Worker calls `AUTH_LIMITER` before checking the passkey on each protected request. Public report verification has a separate rate limit key. The Worker returns `429` when throttled and `503` if the limiter is unavailable. The configured limit is approximately 30 requests per minute per IP at each Cloudflare location. Users sharing a public IP share that allowance. [Cloudflare rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/#locality)
 
 ### Replacing a document
 
-Every successful API read or write returns the document's `ETag`. Configuration and usage have independent revisions.
+Successful configuration and holiday operations return the document's `ETag`. Configuration and usage have independent revisions.
 
 1. GET the document to edit, even when initializing an empty document. Save its `ETag`, including the quotes.
 2. Edit that copy. Send the replacement to the same path using PUT and the original tag, for example `If-Match: "7"`.
@@ -75,6 +83,8 @@ The Worker checks the original date and the destination quota before saving the 
 | `503` | Check the secret, rate limiter, storage bindings and legacy document validity. |
 
 ## Setup and migration
+
+**Already using `SharedState`?** Keep the existing object and bindings. Deploy the Worker before publishing the frontend. Check that an unknown fingerprint returns `verified: false`, then use a synthetic Admin report to check signing and public verification. A changed copy should fail verification. No additional KV migration is needed. The steps below apply to a new installation or an upgrade from KV.
 
 Run Wrangler from `worker/` against the intended account and environment. For a new installation, create a dedicated KV namespace with `npx wrangler kv namespace create CONFIG`, set its ID in `wrangler.toml` and start at step 3. For an upgrade, keep the original `CONFIG` namespace.
 

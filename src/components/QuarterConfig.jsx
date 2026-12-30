@@ -37,7 +37,7 @@ export function QuarterConfig({
     <div className={`card quarter-config${quarterLocked ? " quarter-config--locked" : ""}`}>
       <div className="panel-heading">
         <div>
-          <div className="eyebrow">Quarter Control</div>
+          <div className="eyebrow">Quarter · {quarterLocked ? "Locked" : "Open"}</div>
           <h2>Evaluation Period</h2>
         </div>
         <button

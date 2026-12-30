@@ -1,5 +1,6 @@
 import { useState, useRef } from "react";
 import { useConfig } from "../configStore.jsx";
+import { downloadBlob } from "../utils.js";
 
 const WEIGHT_KEYS = [
   { key: "ph", label: "Planned Hours" },
@@ -227,12 +228,7 @@ export function SettingsPanel() {
   const doExport = () => {
     const json = exportJson();
     const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `dev-eval-config-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `dev-eval-config-${new Date().toISOString().slice(0, 10)}.json`);
   };
 
   const doImport = (e) => {

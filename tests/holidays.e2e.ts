@@ -46,6 +46,35 @@ test("date edits cannot strand a holiday outside its sprint", async ({ app, brow
   await expect(screen.getByText(/clear the restricted holiday/i).first()).toBeVisible();
 });
 
+test("Active rules scopes holiday totals and eligibility to the period, including both ends", async ({ app, browser, screen }) => {
+  const year = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Kolkata" }).slice(0, 4);
+  const config = {
+    holidays: ["2026-01-01", "2026-12-31", "2027-01-02", "2027-01-26"],
+    restrictedHolidayPool: [...pool, { date: "2027-01-03", label: "Weekend" }],
+  };
+  await browser.addInitScript(c => {
+    if (location.protocol === "http:") localStorage.setItem("devEvalConfig.v1", JSON.stringify(c));
+  }, config);
+  await app.open("/");
+  const calendar = browser.locator(".config-glance__calendar");
+  const counts = browser.locator(".config-glance__calendar .config-glance__v");
+  await expect(calendar).toContainText(year);
+  await expect(counts.first()).toHaveText(String(config.holidays.filter(d => d.startsWith(year)).length));
+  await expect(counts.last()).toHaveText(String(config.restrictedHolidayPool.filter(e => e.date.startsWith(year)).length));
+  await screen.getByLabel("Evaluation Start Date *").fill("2026-12-31");
+  const end = screen.getByLabel("Evaluation End Date *");
+  await end.fill("2027-01-04");
+  await expect(calendar).toContainText("Dec 31 2026");
+  await expect(calendar).toContainText("Jan 4 2027");
+  await expect(counts.first()).toHaveText("2");
+  await expect(counts.last()).toHaveText("2");
+  await expect(calendar).toContainText("1 on weekdays");
+  await expect(calendar).toContainText("1 eligible");
+  await end.fill("2026-12-30");
+  await expect(counts).toHaveCount(0);
+  await expect(calendar).toContainText("Check evaluation dates");
+});
+
 test("availability lists one holiday from each calendar year", async ({ app, browser, screen }) => {
   await claim({ app, browser, screen });
   await screen.getByRole("button", "Add sprint").tap();

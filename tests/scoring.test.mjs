@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { computeSprintResult, computeQuarterlySummary } from "../src/scoring.js";
-import { countWorkingDays, countWorkingDaysInWindow, getBand, generateSprintPeriods, addDaysISO } from "../src/utils.js";
+import { countWorkingDays, countWorkingDaysInWindow, getBand, generateSprintPeriods, addDaysISO, renumberSprints, sprintLabel } from "../src/utils.js";
 import { DEFAULT_CONFIG } from "../src/constants.js";
 import { validateConfig } from "../src/configValidation.js";
 
@@ -19,7 +19,19 @@ test("generateSprintPeriods splits a range into shared-boundary 14-day windows, 
   assert.equal(p[1].startDate, "2026-04-14");      // next sprint BEGINS on prior sprint's end date
   assert.equal(p[0].endDate, p[1].startDate);      // shared boundary, no gap
   assert.equal(p[p.length - 1].endDate, "2026-06-30"); // last window clamped to range end
-  assert.equal(p[0].name, "Sprint 1");
+  assert.equal(sprintLabel(p[0]), "Sprint 001");
+});
+
+test("renumbering preserves locked rows, nicknames and work, and rejects collisions and overflow", () => {
+  const rows = [{ number: 1 }, { number: 2, locked: true }, { number: 3, nickname: "  Launch  ", assignedTickets: "11" }];
+  const next = renumberSprints(rows, 0, 42);
+  assert.deepEqual(next.map(sprintLabel), ["Sprint 042", "Sprint 002", "Sprint 044 - Launch"]);
+  assert.equal(next[1], rows[1]);
+  assert.equal(next[2].assignedTickets, "11");
+  assert.deepEqual(renumberSprints(next, 2, 8).map(sprintLabel), ["Sprint 042", "Sprint 002", "Sprint 008 - Launch"]);
+  assert.throws(() => renumberSprints(rows, 0, 2), /already/);
+  for (const number of [0, 1.5, 998, 1000]) assert.throws(() => renumberSprints(rows, 0, number), /999/);
+  assert.equal(rows[0].number, 1);
 });
 
 test("generateSprintPeriods clamps the tail and rejects bad ranges", () => {

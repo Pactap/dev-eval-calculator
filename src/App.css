@@ -274,38 +274,12 @@ button {
 }
 
 .topbar__actions {
+  max-width: 100%;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
   flex: 0 0 auto;
-}
-
-.status-chip {
-  min-height: 34px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  border: 1px solid var(--border-default);
-  border-radius: 999px;
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-  box-shadow: var(--shadow-sm);
-}
-
-.status-chip__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--warning);
-}
-
-.status-chip--locked .status-chip__dot {
-  background: var(--positive);
 }
 
 .theme-toggle {
@@ -584,9 +558,6 @@ button {
 .input--invalid,
 .input--invalid:focus { border-color: var(--negative); }
 
-/* Primary action shown but visibly inert until its preconditions are met. */
-.btn--inactive { opacity: 0.5; }
-
 /* The financial-quarter <select> reuses .input; keep its height/appearance aligned. */
 .quarter-config__inputs select.input {
   appearance: none;
@@ -746,55 +717,60 @@ button {
 }
 
 .sprint-card__identity {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
   min-width: 0;
-}
-
-.sprint-card__number {
-  width: 32px;
-  height: 32px;
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 auto;
-  border: 1px solid var(--accent-border);
-  border-radius: 8px;
-  color: var(--accent);
-  background: var(--accent-subtle);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.sprint-card__number--locked {
-  background: var(--accent);
-  color: #ffffff;
-  border-color: transparent;
-}
-
-.sprint-card__title-block {
-  min-width: 0;
+  flex: 1;
 }
 
 .sprint-card__name {
-  width: min(260px, 100%);
-  padding: 0;
-  border: 0;
-  border-bottom: 1px solid transparent;
-  outline: none;
-  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   color: var(--text-primary);
   font-size: 17px;
   font-weight: 700;
 }
 
-.sprint-card__name:focus {
+.sprint-card__number {
+  width: 56px;
+  height: 30px;
+  text-align: center;
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  color: var(--accent);
+  background: var(--accent-subtle);
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.sprint-card__number:disabled {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.sprint-card__nickname {
+  display: block;
+  width: min(310px, 100%);
+  margin-top: 5px;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border-default);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sprint-card__number:focus,
+.sprint-card__nickname:focus {
+  outline: none;
+  box-shadow: var(--focus-ring);
   border-bottom-color: var(--accent);
 }
 
-.sprint-card__name--locked {
-  color: var(--text-secondary);
+.sprint-card__nickname:disabled {
+  border-color: transparent;
 }
 
 .sprint-card__meta {
@@ -1448,7 +1424,7 @@ button {
     justify-content: space-between;
   }
 
-  /* Topbar controls: tabs on their own full-width row, then chip + export + theme. */
+  /* Topbar controls: tabs on their own full-width row, then reports and theme. */
   .topbar__actions {
     justify-content: flex-start;
     gap: 8px;
@@ -2518,9 +2494,9 @@ button {
 
 .config-glance__items {
   display: flex;
-  gap: 30px;
+  gap: 14px 24px;
   flex-wrap: wrap;
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 .config-glance__item {
@@ -2543,9 +2519,35 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-.config-glance__hint {
-  font-size: 11px;
-  color: var(--text-tertiary);
+.config-glance__calendar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 24px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.config-glance__calendar strong {
+  color: var(--text-primary);
+  line-height: 18px;
+}
+
+@media (max-width: 560px) {
+  .config-glance { gap: 14px; padding: 16px; }
+  .config-glance__items,
+  .config-glance__calendar {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .config-glance__calendar {
+    border-top: 1px solid var(--border-default);
+    padding-top: 12px;
+    align-items: start;
+  }
+  .config-glance__calendar > :first-child { grid-column: 1 / -1; }
 }
 
 /* Bulk import / export */
@@ -2768,16 +2770,119 @@ body {
 }
 
 
-/* Export button */
-.btn--export {
-  font-weight: 700;
-  letter-spacing: 0.01em;
+.reports, .analytics-reports { display: grid; gap: 18px; margin-bottom: 22px; min-width: 0; }
+.reports > *, .analytics-reports > * { min-width: 0; }
+.reports-toggle span { margin-left: 6px; }
+.report-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  overflow: hidden;
 }
-
-.btn--export:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  box-shadow: none;
+.report-create, .pdf-verifier {
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  align-items: start;
+  padding: 24px 28px;
+  min-width: 0;
+}
+.pdf-verifier {
+  background: var(--bg-elevated);
+  border-left: 1px solid var(--border-default);
+  scroll-margin: 20px;
+}
+.report-tools h2, .report-view-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 19px;
+  letter-spacing: var(--track-tight);
+  margin: 0;
+}
+.report-tools h2 svg { color: var(--accent); }
+.report-tools p { font-size: 14px; color: var(--text-secondary); line-height: 1.5; margin: 8px 0 16px; }
+.report-tools small { color: var(--text-secondary); font-size: 13px; line-height: 1.5; margin-top: 10px; }
+.report-tools .btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 14px;
+  min-height: 44px;
+  padding-inline: 19px;
+}
+.report-tools .btn--primary { background: #244fda; }
+.report-tools .btn:disabled, .report-file:has(:disabled) { opacity: .65; cursor: not-allowed; }
+.report-file { color: var(--accent); border-color: var(--accent-border); position: relative; }
+.report-file input, .report-scope input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.report-file input::file-selector-button { cursor: pointer; }
+.report-file:focus-within, .report-scope input:focus-visible + span, .report-tools button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pdf-verifier [role="status"] { font-weight: 600; overflow-wrap: anywhere; margin-bottom: 0; }
+.pdf-verifier .positive { color: var(--positive); }
+.pdf-verifier .warning { color: var(--warning); }
+.report-actions, .report-view-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.report-scope {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  width: min(100%, 340px);
+  padding: 4px;
+  background: var(--bg-overlay);
+  border-radius: var(--radius-md);
+}
+.report-actions .report-scope { flex: 1 1 260px; }
+.report-scope label { position: relative; }
+.report-scope span {
+  display: grid;
+  place-items: center;
+  min-height: 36px;
+  padding: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+}
+.report-scope input:checked + span {
+  background: var(--bg-surface);
+  color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+.report-scope label:hover span { color: var(--accent); }
+.report-notes { grid-column: 1 / -1; border-top: 1px solid var(--border-default); padding: 0 28px; }
+.report-notes summary { cursor: pointer; font-size: 14px; font-weight: 650; padding: 14px 0; }
+.report-notes summary span { font-size: 12px; margin-left: 6px; font-weight: 400; color: var(--text-secondary); }
+.report-notes details > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 16px; margin-bottom: 16px; }
+.report-notes details p { margin-top: 0; }
+.report-notes label { font-size: 13px; font-weight: 600; }
+.report-notes textarea { display: block; font: 400 14px/1.5 var(--font-sans); resize: vertical; margin-top: 6px; }
+.report-notes ul { padding-left: 18px; margin: 14px 0 0; color: var(--warning); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.report-view-heading a { font-size: 13px; font-weight: 600; color: var(--accent); text-underline-offset: 3px; }
+#report-charts { scroll-margin-top: 18px; }
+@media (max-width: 960px) {
+  .report-tools { grid-template-columns: minmax(0,1fr); }
+  .report-create, .pdf-verifier { padding: 18px; }
+  .pdf-verifier { border: 0; border-top: 1px solid var(--border-default); }
+  .report-notes { padding: 0 18px; }
+}
+@media (max-width: 530px) {
+  .report-actions .btn, .report-view-heading .report-scope { width: 100%; }
+  .report-scope span { font-size: 13px; min-height: 40px; }
 }
 
 /* Inline validation notices */
@@ -2899,45 +3004,6 @@ body {
 
 /* Analytics dashboard — uniform, padded chart cards, no content leaking */
 .analytics { display: flex; flex-direction: column; gap: 20px; }
-.analytics-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 18px;
-}
-.analytics-card {
-  padding: 20px 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;               /* let grid items shrink instead of overflowing */
-  overflow: hidden;           /* clip any chart bleed to the rounded card */
-}
-.analytics-card__head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 14px;
-  flex-wrap: wrap;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.analytics-card__head h3 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
-  min-width: 0;
-}
-.analytics-card__sub {
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--text-tertiary);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  white-space: nowrap;
-  margin-left: auto;          /* right-align, drop below the title when it can't fit */
-}
 /* Fixed, uniform plot area; the canvas fills it and never exceeds the card. */
 .analytics-card__canvas {
   position: relative;
@@ -2967,9 +3033,6 @@ body {
 .insight-grid--single { grid-template-columns: 1fr; }
 
 @media (max-width: 720px) {
-  .analytics-grid { grid-template-columns: 1fr; gap: 14px; }
-  .analytics-card { padding: 16px; }
-  .analytics-card__sub { margin-left: 0; white-space: normal; }
   .analytics-card__canvas, .analytics-card__empty { height: 240px; }
 }
 

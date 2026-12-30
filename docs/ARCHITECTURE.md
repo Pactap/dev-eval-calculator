@@ -14,18 +14,27 @@ Vite builds one React application with a relative production asset base for GitH
 | `restrictedHolidays.js` | Local usage by developer key and calendar year | Browser storage under `rhLedger.v1` in local mode |
 | `configStore.jsx` and Worker | Shared holiday usage | Durable Object record `rhLedger`, with a browser copy in memory while Admin is unlocked |
 | `AdminUnlock.jsx` and `configStore.jsx` | Editing access and shared passkey | In memory until lock or reload |
+| `reportSignatures.js` and Worker | Detached Admin signatures | Shared signatures and signing keys live in the Durable Object. Local signatures and public keys live in the original browser profile. |
 
 A restricted-holiday entry can include an employee ID, date, sprint name and financial quarter label. The developer key uses the normalized Employee ID or a normalized name if no usable ID exists. An unidentified selection remains in its sprint only. Use the Employee ID before recording usage so the ledger can identify the developer consistently.
 
 ## Evaluation pipeline
 
-1. `QuarterConfig` sends changes to `App.jsx`. Defaults are 90 points and 6 hours per productive day. The end date follows the start by 84 days until manually edited. Locking an untouched period generates drafts on a 14-day cadence.
+1. `QuarterConfig` sends changes to `App.jsx`. Defaults are 90 points and 6 hours per productive day. The end date follows the start by 84 days until manually edited. Locking an otherwise untouched period generates drafts every 14 days, preserving the first sprint number and nickname. Sprint IDs remain stable during renumbering.
 2. `utils.js` counts weekdays excluding company holidays. The daily rate is the evaluation base divided by that count, or zero if there are no productive days.
 3. `App.jsx` derives `sprintsWithWD`. If a sprint begins on the preceding sprint's end date, the earlier sprint owns that day. Each sprint excludes its own restricted holiday. Its full productive span determines allotted hours. Only days inside the evaluation earn base points.
 4. `scoring.js` computes each open sprint from those counts, the daily rate, capacity and active configuration. Locking captures counts and `lockedResult`. The app reuses that result until unlock even when settings or dates change. `computeQuarterlySummary` aggregates both open and frozen results.
 5. The workspace and `AnalyticsView` consume the same results. `analytics.js` prepares series and `analyticsCharts.js` builds Chart.js configurations. The app loads `pdfReport.js` on demand for export. Both the availability panel and report use `summarizeAvailability` from `availability.js` to limit holiday totals to the evaluation period.
 
 See [Scoring](SCORING.md) for the formulas and [Frontend](FRONTEND.md) for the controls.
+
+## Report pipeline
+
+The selected sprint rows, their results and their summary feed both the browser preview and the PDF. The seven chart definitions come from `reportCharts`. The shared `reportInsights` function compares frozen scores in completion-date order for growth, preserving report order for the table and filename. It estimates quarter points from combined completed points divided by completed base, multiplied by the quarter base. A missing activity history or a change in the daily rate suppresses the estimate. Neither forecasts nor feedback feed scoring. Manager notes live only in React state, keyed by employee and report type.
+
+`completedSprints` selects locked rows with a positive base, no frozen cross-period adjustment, both dates inside the evaluation and an end date before the current date in India. Provisional reports use only those snapshots for totals, detail and charts. The quarter's daily rate remains the scoring basis. The percentage of base uses the included sprints' combined base. The filename and report timestamp use the same instant in India Standard Time.
+
+`pdfReport.js` renders a single blob. Unsigned exports download it directly. For Admin exports, the browser hashes the exact bytes and waits for successful signature verification before downloading that blob. In shared mode, `POST /reports/register` requires Admin access and `POST /reports/verify` is public. Only the SHA-256 digest enters the JSON body. Local mode saves a per-report public key and signature and discards the private key. See [Report verification](../SECURITY.md#report-verification).
 
 ## Configuration and migration
 

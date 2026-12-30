@@ -1,4 +1,4 @@
-import { getBand } from "./utils.js";
+import { getBand, sprintLabel } from "./utils.js";
 
 export function computeSprintResult(sprint, dailyRate, dailyCapacity, config) {
   const { weights, plannedHoursBands, codeQualityOptions, efficiencyBands, issuePersistBands } = config;
@@ -58,8 +58,14 @@ export function computeSprintResult(sprint, dailyRate, dailyCapacity, config) {
     missingGrade: !grade,
     phB, cqO, effB, ipB, phM, cqM, effM, ipM,
     phA, cqA, effA, ipA, phAch, cqAch, effAch, ipAch,
-    total, name: sprint.name,
+    total, name: sprintLabel(sprint),
   };
+}
+
+export function completedSprints(sprints, start, end, today) {
+  if (!start || !end || start > end) return [];
+  return sprints.filter(s => s.locked && s.lockedResult?.bp > 0 && !s.lockedResult.leaks &&
+    s.startDate >= start && s.startDate <= s.endDate && s.endDate <= end && s.endDate < today);
 }
 
 export function computeQuarterlySummary(sprintResults, totalWorkingDays, dailyRate) {

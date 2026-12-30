@@ -7,21 +7,36 @@
 | Component | Behavior |
 | --- | --- |
 | `QuarterConfig` | Select a financial quarter, enter dates and adjust the 90-point base or 6-hour daily capacity. The suggested end is 84 days after the start. Clear a manual end date to resume suggestions on the next start change. Locking an untouched period generates drafts every 14 days. |
-| `ReportDetails` and `ConfigGlance` | Enter the Employee ID before recording holiday usage. Name and joining date are optional. The active rules strip shows current weights and calendar counts. |
-| `SprintCard` | Edit the sprint name, dates and metrics. The previous sprint owns an identical boundary date. The card explains days outside the evaluation and lists weekends, company holidays and the selected restricted day. |
-| `MetricSection`, `Pill` and `Tip` | Render metric weights, help, input controls and multipliers. The two Tickets Marked Closed inputs edit the same value. |
+| `ReportDetails` and `ConfigGlance` | Enter the Employee ID before recording holiday usage. Name and joining date are optional. Active rules shows calendar totals for the selected dates or the current year in India before dates are set. It distinguishes weekday company holidays and eligible restricted choices from all listed dates. |
+| `SprintCard` | Edit the number (001–999), optional nickname, dates and metrics. Changing the first number renumbers following open rows without changing locked rows. The previous sprint owns an identical boundary date. The card explains days outside the evaluation and lists weekends, company holidays and the selected restricted day. |
+| `MetricSection`, `Pill` and `Tip` | Efficiency lists Tickets Assigned before Tickets Marked Closed. The two Tickets Marked Closed inputs edit the same value. |
 | `ScoreTable` | For productive sprints, show each allocation, band or grade, multiplier and achieved amount. Inactive sprints earn zero. Zero closures use the configured final Issue Persistence band. |
 | `AvailabilityPanel` and `QuarterlySummary` | Review in-period holidays, time off, achieved points and remaining allocation. A period spanning calendar years can show multiple restricted holidays. |
 
-Sprint dates are controlled by the parent. A reversed range blocks sprint locking and export. If the selected grade disappears, Code Quality earns zero until a current grade is selected. The warning blocks the affected sprint's lock and the report export. Locked scores stay frozen until the reviewer unlocks the sprint.
+Enter one to three digits after the fixed Sprint prefix. Short entries are padded with zeros on Enter or when leaving the field. Duplicate numbers and sequences past 999 are rejected. Changing a later number affects only that row. Nicknames appear in the summary and report. Chart axes and holiday claims use the numbered sprint label.
+
+Sprint dates are controlled by the parent. A reversed range or missing grade blocks that sprint's lock and full report export. A missing grade earns zero Code Quality points until a current grade is selected. Locked scores stay frozen until the reviewer unlocks the sprint.
 
 Choose a declared restricted holiday on a productive day owned by the sprint. Clear it before moving that day outside the sprint. Removing the sprint releases a tracked entry. Shared changes require Admin access. During a write the affected controls are disabled, and a rejected write leaves the existing selection visible.
 
-**Export PDF** requires a nonblank Employee ID, productive evaluation dates and at least one sprint with productive days. Resolve date or grade warnings and finish pending holiday changes first. The report uses the current evaluation, including unlocked results. The financial quarter is required to lock the period.
+## Reports
+
+Both reports require an Employee ID and a period with productive days. Wait for pending holiday changes to finish.
+
+Open **Workspace → Reports**, choose the report type, then select **Export PDF**.
+
+- **Full evaluation** uses the full evaluation, including open results. At least one sprint needs productive days.
+- **Provisional** includes only locked sprints with productive days entirely inside the evaluation dates and ending before today in India. A sprint ending today becomes eligible tomorrow. A lock taken before setting the period can have a zero base. After changing the period, unlock and re-lock partial or zero-base sprints to recalculate them before export. At least one must qualify. Unfinished drafts can stay open.
+
+The filename uses the included sprint numbers in report order and the generation date in India Standard Time, for example `Dev-Eval-Report-Sprints-001-006-2026-12-30.pdf`. A single sprint uses `Sprint-001`. The developer name is included when supplied. Provisional reports include `Provisional` in the filename and page headers.
+
+Review data warnings before export. Add optional observations and goals under **Manager feedback** after entering the Employee ID. Each field accepts 600 characters. Notes are per employee and report type, and reload clears them. Shared Admin-signed PDFs include a QR code linking to the calculator’s `#verify` file picker. The QR contains no identity, score, fingerprint or passkey.
+
+Both exports are unsigned by default. Unlock Admin before export to sign a report. **Verify PDF** is available to everyone. Choose the file to check the signature, stored separately from the PDF. Use the original calculator site because Acrobat cannot check this detached signature. Shared checks send only the file's SHA-256 fingerprint. Local checks require the original browser profile and site data. A missing signature and an unavailable verification service are different outcomes.
 
 ## Analytics
 
-`AnalyticsView` shows instructions until a sprint has productive days. Each chart has an empty state based on the data it needs.
+The app shows instructions until a sprint has productive days. The summary and seven charts use the same selection in Workspace, Analytics and the PDF. Each chart has an empty state based on the data it needs. Dashed score segments identify open sprints. Signed bars replace the contribution ring when a metric has a negative total.
 
 - Score Composition, Achieved vs Target, Strengths and Score Contribution use achieved points and multipliers.
 - Parameter Trends shows Planned Hours, Efficiency and Issue Persistence percentages.

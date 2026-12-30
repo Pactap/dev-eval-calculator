@@ -12,13 +12,22 @@ Maintainers support the current deployment and the latest version on `master`. U
 | Theme, rules and calendars | Browser local storage under `theme` and `devEvalConfig.v1`. In shared mode anyone with the Worker URL can read the configuration, including holiday names. Keep sensitive information out of all configuration fields. |
 | Restricted holiday usage | Local mode uses `rhLedger.v1` in browser local storage. Shared mode stores records in a Durable Object after a one-time import from KV and loads the full ledger into memory after Admin unlock. The shared client does not automatically upload a local ledger. |
 | PDFs and JSON exports | Files created in the browser. Copies can remain on disk after locking or closing the page. Protect employee reports and developer usage exports as personnel data. |
+| Report signatures | Shared mode stores a signing key pair and detached signatures indexed by SHA-256 fingerprint in the Durable Object. Local mode stores each signature and public key under `devEvalPdf.v1.<fingerprint>` in the original browser profile. |
 
 For usage tracking, the app prefers a normalized Employee ID. When no usable ID exists, the developer's name can become the ledger key. With neither identifier, a selection stays in the current evaluation only. A record can include the holiday date, employee ID, holiday name, sprint name and quarter label. Changing the report details does not automatically reassign an existing record.
+
+## Report verification
+
+Anyone can export unsigned reports. With Admin unlocked, the calculator signs full and provisional PDFs and checks the signature before download. If signing fails, the download stops. **Verify PDF** works without unlocking. In shared mode, the only report data sent for registration or verification is the fingerprint. The PDF and its filename stay on the device.
+
+A successful match confirms the exact file matches a fingerprint signed by this registry. The shared passkey authorizes registration of a fingerprint. The Worker cannot validate the report contents or identify the individual who signed. Text printed on the PDF alone is not proof. A missing match can mean an unsigned or changed file, a different registry or missing records.
+
+The shared signing key is separate from the Admin passkey. Restrict access to the Worker and Durable Object backups. Losing the verification key or signature records prevents checking earlier reports. Local checks depend on the original site and browser profile. Anyone controlling that profile can change local records, and clearing site data removes them.
 
 ## Access boundaries
 
 - With no `VITE_CONFIG_API`, data stays local to that browser unless exported. Anyone with access to the browser profile can read or change its stored data. Local restricted holiday selection is available without unlocking Admin.
-- With a Worker configured, the browser sends the entered passkey as `X-Passkey` for configuration writes and every ledger read or write. Use only a trusted HTTPS endpoint. Admin lock clears the stored in-memory passkey and removes the shared ledger from the panel. Locking leaves the evaluation visible.
+- With a Worker configured, the browser sends the entered passkey as `X-Passkey` for report registration, configuration writes and every ledger read or write. Use only a trusted HTTPS endpoint. Admin lock clears the stored in-memory passkey and removes the shared ledger from the panel. Locking leaves the evaluation visible.
 - Only the Worker checks the shared credential. It grants access to all settings and every developer’s usage. There are no individual accounts or per-developer permissions. Rotate the old credential before enabling shared editing on this version.
 - Local Admin stores a salted passphrase verifier in `devEvalAdmin.v1`. It guards the editing interface. It does not encrypt local data or protect it from someone who controls the browser.
 - Browser origins must match the configured list. Clients without an Origin header still need the credential for protected routes. The Worker rate-limits protected requests and accepts JSON writes of up to 16 KiB per holiday operation or 1 MiB per replacement.

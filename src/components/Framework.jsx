@@ -37,10 +37,16 @@ export function Framework() {
   const WORKFLOW = [
     ["Set the evaluation period", "Choose a financial quarter and enter the start date. The suggested end is 84 days later. Edit either date before locking. The dates determine scoring, and the quarter label identifies the report."],
     ["Check capacity and time off", "The defaults are 90 points and 6 hours per productive day. Check the company calendar and optional holiday pool under Admin."],
-    ["Lock the period", "If the sprint list is untouched, locking creates drafts every 14 days. You can edit or remove each draft. Unlocking the period keeps your entries."],
-    ["Record the developer and work", "Enter Employee ID before recording time off. For each sprint enter hours, a grade and ticket counts. Tickets Marked Closed is shared by Efficiency and Issue Persistence."],
+    ["Lock the period", "Locking creates drafts every 14 days if there is just one open sprint with the default grade and no dates or work. You can set its number and nickname first. Unlocking keeps existing entries."],
+    ["Number the sprints", "Start at Sprint 001 or enter one to three digits in the first card. Entering 7 gives Sprint 007, Sprint 008 and so on. Locked numbers stay fixed. Edit later numbers individually. Optional nicknames appear in the summary and PDF. Chart labels use sprint numbers."],
+    ["Record the developer and work", "Enter Employee ID before recording time off. Enter hours, a grade and ticket counts for each sprint. Fill in Tickets Assigned before Tickets Marked Closed. Efficiency and Issue Persistence share the closed count."],
     ["Lock each reviewed sprint", "Locking freezes the days and score at the current settings. Unlocking recalculates them under the active rules."],
-    ["Review and export", "Use Analytics to review trends. PDF export needs an Employee ID, a productive evaluation period and at least one sprint with productive days. Name and joining date are optional. Export before reloading."],
+    ["Choose a report", "Enter Employee ID, then open Reports. Choose Full evaluation for all sprints, including open ones. Provisional includes only locked sprints with productive days that fall entirely within the evaluation period and ended before today in India. After changing the period, unlock and re-lock any sprint with a partial or zero base. Filenames include the sprint range and generation date in IST."],
+    ["Review the results", "Check the included base and score, then the seven charts. Growth compares the two most recent completed sprints as percentages of their bases. Consistency shows the range. The estimate applies the completed score-to-base ratio to the quarter base. Only completed sprints count towards the points still needed."],
+    ["Add feedback", "Under Reports, review warnings and add optional observations and goals for the selected employee and report type. Notes clear on reload."],
+    ["Sign and verify", configApiEnabled
+      ? "Anyone can export unsigned PDFs. Unlock Admin before export to sign either report. Scan the QR code or use Verify PDF and choose the original file to check its signature. Only its SHA-256 fingerprint goes to the Worker."
+      : "Anyone can export unsigned PDFs. Unlock Admin to sign either report locally. Verify PDF checks the signature only in this browser profile on this site. Clearing site data removes local signatures."],
   ];
 
   // Worked examples are computed against the *live* config so the multipliers and
@@ -178,8 +184,9 @@ export function Framework() {
           <li>Parameter weights should sum to 100% (currently {weightSum}%). Admin flags any deviation.</li>
           <li>A sprint with no hours and no tickets scores zero — the default grade never awards free points.</li>
           <li>Zero assigned tickets earns no efficiency credit (0×), distinct from closing 0 of N assigned.</li>
-          <li>If the selected grade is renamed or removed, an open sprint earns zero Code Quality points. Select a grade to enable sprint locking and PDF export.</li>
-          <li>Correct reversed sprint dates before locking or exporting. Locked scores remain frozen until you unlock the sprint.</li>
+          <li>If the selected grade is renamed or removed, an open sprint earns zero Code Quality points. Select a grade to enable sprint locking and full PDF export.</li>
+          <li>Correct reversed dates before locking a sprint or exporting the full report. Unfinished drafts do not block a provisional report.</li>
+          <li>Signatures are stored separately from the PDF. Open Reports and use Verify PDF to check the file. A failed match can mean the file is unsigned, changed or from another calculator.</li>
           <li>Restricted holidays come only from the admin-declared pool; at most one per developer per calendar year — enforced within the evaluation and remembered across quarters by Employee ID.</li>
           <li>Remaining quarter allocation is clamped at zero — it never reads negative.</li>
           <li>A band or grade group can never be fully emptied; the last entry cannot be removed.</li>

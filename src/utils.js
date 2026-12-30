@@ -120,11 +120,42 @@ export function countWorkingDaysInWindow(sprintStart, sprintEnd, quarterStart, q
   return countWorkingDays(lo, hi, holidays);
 }
 
+export function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export const istDate = stamp => stamp.toLocaleDateString("sv-SE", { timeZone: "Asia/Kolkata" });
+export const sprintDigits = number => String(number).padStart(3, "0");
+
+export function sprintLabel({ number, nickname, name }) {
+  const base = number == null ? name : `Sprint ${sprintDigits(number)}`;
+  return nickname?.trim() ? `${base} - ${nickname.trim()}` : base;
+}
+
+export function renumberSprints(sprints, index, number) {
+  const used = new Set();
+  return sprints.map((s, i) => {
+    const change = !s.locked && (index === 0 || i === index);
+    const n = change ? number + (i - index) : s.number;
+    if (!Number.isInteger(n) || n < 1 || n > 999) {
+      throw new Error("Sprint numbers must fit between 001 and 999. Choose a different starting number.");
+    }
+    if (used.has(n)) throw new Error(`${sprintLabel({ number: n })} is already in use. Choose another number.`);
+    used.add(n);
+    return n === s.number ? s : { ...s, number: n };
+  });
+}
+
 /**
  * Split a date range into consecutive fixed-length sprint windows that SHARE
  * their boundary date: each sprint begins on the day the previous one ends
  * (e.g. Sprint 1 ends 2026-08-09, Sprint 2 starts 2026-08-09). The final window
- * is clamped to the range end. Returns [{ name, startDate, endDate }] ISO strings.
+ * is clamped to the range end. Returns numbered periods with ISO dates.
  */
 export function generateSprintPeriods(startStr, endStr, lengthDays = 14) {
   const start = parseLocalDate(startStr);
@@ -139,10 +170,10 @@ export function generateSprintPeriods(startStr, endStr, lengthDays = 14) {
     wEnd.setDate(wEnd.getDate() + (lengthDays - 1));
     if (wEnd >= end) {                                   // last window: clamp and stop
       wEnd.setTime(end.getTime());
-      periods.push({ name: `Sprint ${n}`, startDate: toISO(wStart), endDate: toISO(wEnd) });
+      periods.push({ number: n, startDate: toISO(wStart), endDate: toISO(wEnd) });
       break;
     }
-    periods.push({ name: `Sprint ${n}`, startDate: toISO(wStart), endDate: toISO(wEnd) });
+    periods.push({ number: n, startDate: toISO(wStart), endDate: toISO(wEnd) });
     if (wEnd.getTime() <= cursor.getTime()) break;       // safety: no progress (lengthDays < 2)
     cursor.setTime(wEnd.getTime());                      // next sprint starts on this end date
     n++;

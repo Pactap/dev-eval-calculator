@@ -1,8 +1,12 @@
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { readFileSync } from "node:fs";
-import { inflateSync } from "node:zlib";
+import { pdfText } from "./pdfText";
 import { DEFAULT_CONFIG } from "../src/constants.js";
+
+test("verification links open the PDF picker without requiring an evaluation", async ({ app, browser }) => {
+  await app.open("/#verify");
+  await expect(browser.locator("#verify-file")).toBeVisible();
+});
 
 test("one day scores fractional hours and exact ticket band edges", async ({ app, browser, screen }) => {
   await app.open("/");
@@ -11,6 +15,9 @@ test("one day scores fractional hours and exact ticket band edges", async ({ app
   await screen.getByLabel("Evaluation End Date *").fill("2026-06-01");
   await screen.getByLabel("Financial quarter *").selectOption({ index: 1 });
   await screen.getByRole("button", "Lock").first().tap();
+  const ticketLabels = browser.locator(".metric__input-field .label");
+  await expect(ticketLabels.nth(2)).toContainText(/tickets assigned/i);
+  await expect(ticketLabels.nth(3)).toContainText(/tickets marked closed/i);
   await screen.getByLabel("Completed").fill("2.4");
   await screen.getByLabel("Tickets Assigned").fill("10");
   await screen.getByLabel("Tickets Marked Closed").first().fill("10");
@@ -33,7 +40,57 @@ test("remove then add keeps sprint names unique", async ({ app, screen, browser 
   await add.tap();
   await screen.getByRole("button", "Remove").first().tap();
   await add.tap();
-  await expect(browser.locator(".sprint-card__name").last()).toHaveValue("Sprint 3");
+  await expect(browser.locator(".sprint-card__number").last()).toHaveValue("003");
+});
+
+test("numbered drafts retain nicknames through renumbering, locking and PDF export", async ({ app, screen, browser }) => {
+  await app.open("/");
+  const numbers = browser.locator(".sprint-card__number");
+  await expect(numbers.first()).toHaveValue("001");
+  await numbers.first().fill("7");
+  await browser.locator(".sprint-card__nickname").first().fill("Kickoff");
+  await expect(numbers.first()).toHaveValue("007");
+  await screen.getByLabel("Employee ID *").fill("TEST101");
+  await screen.getByLabel("Evaluation Start Date *").fill("2026-06-01");
+  await screen.getByLabel("Financial quarter *").selectOption({ index: 1 });
+  await screen.getByRole("button", "Lock").first().tap();
+  await expect(numbers).toHaveCount(6);
+  await expect(numbers.last()).toHaveValue("012");
+  await browser.locator(".sprint-card__nickname").last().fill("Release");
+  await numbers.first().fill("042");
+  await expect(numbers.nth(1)).toHaveValue("043");
+  await expect(numbers.last()).toHaveValue("047");
+  const names = browser.locator(".q-summary__name");
+  await expect(names.first()).toContainText("Sprint 042 - Kickoff");
+  await expect(names.last()).toContainText("Sprint 047 - Release");
+  await browser.locator("article button").first().tap();
+  await expect(numbers.first()).toBeDisabled();
+  await expect(browser.locator(".sprint-card__nickname").first()).toBeDisabled();
+  await screen.getByRole("button", "Reports").tap();
+  const pdf = await browser.waitForDownload(() => screen.getByRole("button", "Export PDF").tap());
+  const date = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Kolkata" });
+  expect(pdf.suggestedFilename).toBe(`Dev-Eval-Report-Sprints-042-047-${date}.pdf`);
+  const pages = pdfText(pdf.absolutePath);
+  expect(pages).toContain("Sprint 042 - Kickoff");
+  expect(pages).toContain("Sprint 047 - Release");
+});
+
+test("manual rows use the next number without losing work on invalid edits", async ({ app, screen, browser }) => {
+  await app.open("/");
+  const add = screen.getByRole("button", "Add sprint");
+  const numbers = browser.locator(".sprint-card__number");
+  await numbers.first().fill("098");
+  await add.tap();
+  await add.tap();
+  await expect(numbers.last()).toHaveValue("100");
+  await numbers.nth(1).fill("105");
+  await numbers.first().fill("999");
+  await expect(numbers.first()).toHaveValue("098");
+  await expect(numbers.nth(1)).toHaveValue("105");
+  await numbers.nth(1).fill("1.5");
+  await expect(numbers.nth(1)).toHaveValue("105");
+  await numbers.last().fill("105");
+  await expect(numbers.last()).toHaveValue("100");
 });
 
 test("reversed sprint dates explain the issue and prevent lock", async ({ app, browser }) => {
@@ -55,6 +112,7 @@ test("missing grade requires a selection before lock and export", async ({ app, 
   await browser.locator("article input[type=number]").first().fill("2");
   await expect(browser.locator(".score-table tbody tr").nth(1)).toContainText("0.00x");
   const lock = browser.locator("article button").first();
+  await screen.getByRole("button", "Reports").tap();
   const pdf = screen.getByRole("button", "Export PDF");
   await expect(lock).toBeDisabled();
   await expect(pdf).toBeDisabled();
@@ -86,11 +144,10 @@ test("downloaded PDF includes only company holidays in the evaluation", async ({
   await browser.locator(".quarter-config input[type=date]").first().fill("2026-06-01");
   await browser.locator("article input[type=date]").first().fill("2026-06-01");
   await browser.locator("article input[type=date]").last().fill("2026-06-05");
+  await screen.getByRole("button", "Reports").tap();
   const pdf = await browser.waitForDownload(() => screen.getByRole("button", "Export PDF").tap());
-  // jsPDF compresses page content with FlateDecode.
-  const raw = readFileSync(pdf.absolutePath, "latin1");
-  const stream = raw.match(/\bstream\r?\n([\s\S]*?)\r?\nendstream/);
-  const page = inflateSync(Buffer.from(stream![1], "latin1")).toString("latin1");
+  expect(pdf.suggestedFilename).toMatch(/^Dev-Eval-Report-Sprint-001-\d{4}-\d{2}-\d{2}\.pdf$/);
+  const page = pdfText(pdf.absolutePath);
   expect(page).toContain("03 Jun 2026");
   expect(page).not.toContain("23 Jan 2031");
 });

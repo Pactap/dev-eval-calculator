@@ -9,6 +9,8 @@ const routes = new Map([
   ["/rh", ["GET", "PUT"]],
   ["/rh/claim", ["POST"]],
   ["/rh/release", ["POST"]],
+  ["/reports/register", ["POST"]],
+  ["/reports/verify", ["POST"]],
 ]);
 
 // Bound the stream itself. Content-Length can be absent.
@@ -63,18 +65,19 @@ export default {
     if (!routes.get(pathname).includes(method)) return error(405, "Method not allowed");
 
     try {
+      const verifying = pathname === "/reports/verify";
       if (pathname !== "/config" || method !== "GET") {
         const secret = env.ADMIN_PASSKEY;
-        if (!/^[!-~]{32,256}$/.test(secret || "") || secret === env.PASSKEY) {
+        if (!verifying && (!/^[!-~]{32,256}$/.test(secret || "") || secret === env.PASSKEY)) {
           return error(503, "Admin access unavailable");
         }
         const key = request.headers.get("CF-Connecting-IP") || "unknown";
-        const { success } = await env.AUTH_LIMITER.limit({ key });
+        const { success } = await env.AUTH_LIMITER.limit({ key: verifying ? "verify:" + key : key });
         if (!success) {
           headers.set("Retry-After", "60");
           return error(429, "Too many requests");
         }
-        if (!matchesPasskey(request.headers.get("X-Passkey"), secret)) return error(401, "Invalid passkey");
+        if (!verifying && !matchesPasskey(request.headers.get("X-Passkey"), secret)) return error(401, "Invalid passkey");
       }
       let body;
       if (method !== "GET") {
@@ -82,7 +85,8 @@ export default {
         if (type !== "application/json" || request.headers.has("Content-Encoding")) {
           return error(415, "Expected uncompressed application/json");
         }
-        try { body = await readBody(request, method === "POST" ? CLAIM_LIMIT : DOCUMENT_LIMIT); }
+        const limit = pathname.startsWith("/reports/") ? 128 : method === "POST" ? CLAIM_LIMIT : DOCUMENT_LIMIT;
+        try { body = await readBody(request, limit); }
         catch { return error(400, "Invalid body"); }
         if (body === null) return error(413, "Body too large");
       }
@@ -125,6 +129,15 @@ function reply(data, status = 200, etag) {
 
 async function handleRequest(request, env, store) {
   const { pathname } = new URL(request.url);
+  if (pathname === "/reports/register" || pathname === "/reports/verify") {
+    const data = await request.json().catch(() => null);
+    if (!isObject(data) || Object.keys(data).length !== 1 ||
+        typeof data.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(data.sha256)) {
+      return reply({ error: "Expected a SHA-256 fingerprint" }, 400);
+    }
+    const verified = await store.report(data.sha256, pathname === "/reports/register");
+    return reply({ verified });
+  }
   const settings = pathname === "/config";
   const key = settings ? "scoring" : "rhLedger";
   const validate = settings ? validSettings : validLedger;

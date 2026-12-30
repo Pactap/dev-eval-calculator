@@ -1,4 +1,4 @@
-import { isWeekend } from "./utils.js";
+import { isWeekend, sprintLabel } from "./utils.js";
 
 /**
  * Summarize the time-off context of an evaluation for the report — company
@@ -38,7 +38,7 @@ export function summarizeAvailability({ quarterStart, quarterEnd, holidays = [],
     .map((s) => ({
       date: s.restrictedHoliday,
       label: poolLabel(s.restrictedHoliday),
-      sprintName: s.name || "",
+      sprintName: sprintLabel(s) || "",
       weekend: isWeekend(s.restrictedHoliday),
     }))
     .sort((a, b) => a.date.localeCompare(b.date));

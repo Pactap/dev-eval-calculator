@@ -4,13 +4,22 @@ Run from the repository root with Node 24.8+ or 22.22.3+ on the Node 22 line and
 
 | Command | Coverage |
 | --- | --- |
-| `npm test` | Scoring, dates, configuration, holiday data and analytics |
+| `npm test` | Scoring, dates, configuration, holidays, analytics, provisional eligibility, filenames and signatures |
 | `node --test worker/*.test.mjs` | Worker routes, one-time KV migration, serialized updates and storage failures |
 | `npm run test:e2e` | Chromium, local storage and the Worker with isolated in-memory storage per test |
 | `npm audit` and `npm audit --omit=dev` | Known dependency advisories for the full tree and production dependencies |
 | `npm run build` | Compile production assets without opening them |
 
 The first browser run may download Chromium. The runner starts Vite on a free loopback port with environment files disabled and points shared cases at the local Worker. A synthetic fixture passkey exercises the same unlock path as the app. Vite leaves the authentication code unchanged. No model or real credentials are needed. Inspect failed steps in `.e2e/results/*/trace.md`. Do not use production preview for these tests.
+
+## Report checks
+
+1. Set Sprint 001 to 7 and add a nickname before locking the period. Check 007–012 for the default six drafts. Verify that duplicate numbers and sequences beyond 999 leave inputs intact. Check that Tickets Assigned comes first under Efficiency.
+2. Mix locked and open rows, a date range crossing the quarter boundary and a sprint ending today in India. Check that only fully elapsed, in-period locked rows with productive days appear in the provisional PDF. Check that partial and zero-base locks stay excluded after editing the dates until recalculated. Verify the totals, charts, first and last included sprint numbers and IST generation date.
+3. Export with Admin locked and unlocked. Check the original signed file with **Reports → Verify PDF** after locking Admin. An unsigned file and a changed copy must fail verification. Simulate a registration failure and confirm no signed file downloads.
+4. Verify that report requests contain only a SHA-256 fingerprint and that registration needs Admin access. Check that public verification returns no keys or signatures. Local signatures should verify only in the originating browser profile.
+
+5. Check all seven chart titles and the corresponding empty states. Switch between Analytics and Reports and verify the selection persists. Check that draft feedback stays out of provisional exports, and change the Employee ID to confirm that feedback is isolated. Verify the signed shared PDF QR code points only to the original site’s verifier and opens the file picker.
 
 ## Shared-mode checks
 
@@ -22,10 +31,10 @@ For concurrent edits, fetch the same document twice, save one change and verify 
 
 | Scenario | Before the fix | Regression check |
 | --- | --- | --- |
-| Remove Sprint 1, then add a sprint | Two rows named Sprint 2 | New name is Sprint 3 |
+| Remove Sprint 001, then add a sprint | Two rows named Sprint 002 | New number is 003 |
 | Reverse sprint dates | Zero days without an explanation | Warning and disabled lock |
 | Locate date and numeric controls by label | Visible text was detached from inputs | Enter a one-day period and fractional hours by label |
-| Remove a selected grade | Good earned 1.30× without a selection | Zero grade points and blocked lock and export until selection |
+| Remove a selected grade | Good earned 1.30× without a selection | Zero grade points and blocked lock and full export until selection |
 | Load numeric strings and a custom final Issue Persistence band | 30% fell below its threshold and zero closures showed the default label | Normalize on load and display the configured band |
 | Read saved custom bands | A matching label or range alone triggered migration | Require the original label and bounds together |
 | Import calendar objects into Settings or use a string checkbox value | Invalid configuration accepted | Reject invalid dates, objects and non-boolean flags before adoption |

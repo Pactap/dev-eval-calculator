@@ -246,6 +246,29 @@ test("shared document revisions stay strong for If-Match through Cloudflare", as
   }
 });
 
+test("only Admin can register fingerprints, public checks disclose only the signature result", async () => {
+  const env = mkEnv();
+  const report = { sha256: "a".repeat(64) };
+  const check = (body = report) => worker.fetch(reqTo("/reports/verify", "POST", body), env);
+  const sign = (body = report, key = KEY) => worker.fetch(reqTo("/reports/register", "POST", body, key), env);
+  assert.equal((await sign(report, "")).status, 401);
+  assert.deepEqual(await (await check()).json(), { verified: false });
+  for (const invalid of [{ ...report, employee: "test" }, { sha256: "a".repeat(63) }, null]) {
+    assert.equal((await sign(invalid)).status, 400);
+    assert.equal((await check(invalid)).status, 400);
+  }
+  assert.equal((await check({ sha256: "x".repeat(150) })).status, 413);
+  const other = { sha256: "b".repeat(64) };
+  assert.deepEqual(await (await sign()).json(), { verified: true });
+  assert.deepEqual(await (await check(other)).json(), { verified: false });
+  assert.deepEqual(await (await sign(other)).json(), { verified: true });
+  assert.deepEqual(await (await check()).json(), { verified: true });
+  assert.deepEqual(env.CONFIG.store, {});
+  env.AUTH_LIMITER.limit = async () => ({ success: false });
+  assert.equal((await check()).status, 429);
+  assert.equal((await sign()).status, 429);
+});
+
 test("protect every private route with throttling and a fresh secret", async () => {
   const env = mkEnv();
   const seen = [];

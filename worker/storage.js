@@ -1,3 +1,5 @@
+import { signFingerprint, verifyFingerprint } from "../src/reportSignatures.js";
+
 export const DOCUMENT_LIMIT = 1024 * 1024;
 
 export function forward(request, env) {
@@ -40,6 +42,32 @@ export function createAuthority(handleRequest) {
       const { revision } = await storage.get(key);
       await storage.put(key, { value, revision: revision + 1 });
       return `"${revision + 1}"`;
+    }
+
+    async report(digest, sign) {
+      const { storage } = this.ctx;
+      const id = "pdf:" + digest;
+      let signature = await storage.get(id);
+      if (!signature && !sign) return false;
+      // workerd cannot persist CryptoKey objects. Keep the signing JWK inside this object.
+      const algorithm = { name: "ECDSA", namedCurve: "P-256" };
+      let publicKey = await storage.get("signing-public-v1");
+      if (!signature) {
+        let key;
+        if (publicKey) {
+          const jwk = await storage.get("signing-private-v1");
+          key = await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["sign"]);
+        } else {
+          const pair = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
+          key = pair.privateKey;
+          publicKey = await crypto.subtle.exportKey("jwk", pair.publicKey);
+          await storage.put("signing-private-v1", await crypto.subtle.exportKey("jwk", key));
+          await storage.put("signing-public-v1", publicKey);
+        }
+        signature = await signFingerprint(digest, key);
+        await storage.put(id, signature);
+      }
+      return verifyFingerprint(digest, signature, publicKey);
     }
   };
 }
