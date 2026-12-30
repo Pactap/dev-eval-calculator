@@ -237,6 +237,15 @@ test("only an exact approved browser origin receives CORS access", async () => {
   assert.match(r.headers.get("Access-Control-Expose-Headers"), /ETag/i);
 });
 
+test("shared document revisions stay strong for If-Match through Cloudflare", async () => {
+  const env = mkEnv();
+  for (const path of ["/config", "/rh"]) {
+    const res = await worker.fetch(request(path, "GET", undefined, KEY, { "Accept-Encoding": "gzip, br" }), env);
+    assert.equal(res.headers.get("ETag"), '"0"');
+    assert.match(res.headers.get("Cache-Control"), /\bno-transform\b/);
+  }
+});
+
 test("protect every private route with throttling and a fresh secret", async () => {
   const env = mkEnv();
   const seen = [];

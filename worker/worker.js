@@ -43,7 +43,8 @@ export default {
     const { method } = request;
     const headers = new Headers({
       "Content-Type": "application/json",
-      "Cache-Control": "no-store",
+      // Cloudflare compression weakens the ETag needed for the next If-Match.
+      "Cache-Control": "no-store, no-transform",
       "X-Content-Type-Options": "nosniff",
       "Vary": "Origin",
     });
