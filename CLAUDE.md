@@ -1,71 +1,52 @@
-# CLAUDE.md — Dev Evaluation Calculator
+# Performance Evaluation Centre
 
-## What this project is
+React 18 and Vite build a single-page sprint evaluation tool. The browser computes scores and generates PDF reports. An optional Cloudflare Worker shares scoring rules, holiday calendars and restricted-holiday usage. The current version and in-app history live in `src/version.js`.
 
-A React + Vite app implementing a Developer Sprint Evaluation Framework (v3.0) with pro-rata point allocation across variable-length sprints. Features light/dark/system theme toggle and a modular component architecture.
+## Local workflow
 
-## Architecture
+Use Node 24.8+ or 22.22.3+ on the Node 22 line for the browser runner. Install from the lockfile with `npm ci`.
 
-- **Frontend only** — React 18 + Vite + Chart.js
-- **No backend** — all calculations are client-side
-- **Component-based** — modular architecture with extracted scoring logic
+| Command | Scope |
+| --- | --- |
+| `npm run dev` | Vite development server, normally local-only |
+| `npm test` | Node tests in `tests/*.test.mjs` |
+| `node --test worker/*.test.mjs` | Worker request handling, KV migration and Durable Object storage |
+| `npm run test:e2e` | Deterministic browser tests against a separate local Vite server |
+| `npm run build` | Write the production bundle to `dist/` |
+| `npm run check` | Run the app unit tests and build |
 
-## Key files
+The local production environment can point to a live Worker. Keep real employee data and passkeys out of tests. Use the test harness for shared-mode checks. Previewing the production bundle can reach live data. The deploy script publishes to GitHub Pages.
 
-```
-src/
-  App.jsx                    # Slim orchestrator (~155 lines) — state, theme, layout
-  App.css                    # All styles with CSS custom properties, light/dark themes
-  scoring.js                 # Pure scoring functions (computeSprintResult, computeQuarterlySummary)
-  constants.js               # Evaluation bands, multipliers, weights (source of truth)
-  utils.js                   # Pure utilities (getBand, countWorkingDays, formatDate)
-  main.jsx                   # React entry point
-  components/
-    SprintCard.jsx           # Sprint card with date inputs, 4 metric sections, score table
-    QuarterConfig.jsx        # Quarter date/config panel with lock/unlock
-    CorrelationChart.jsx     # Chart.js bar+line chart (theme-aware)
-    QuarterlySummary.jsx     # Dark summary panel with stat cards and totals
-    ScoreTable.jsx           # Per-sprint score breakdown table
-    MetricSection.jsx        # Reusable metric section shell (DRY for 4 metrics)
-    Pill.jsx                 # Colored multiplier badge (positive/neutral/negative)
-    Tip.jsx                  # Hover tooltip
-```
+## Where to change things
 
-## Business logic
+| Area | Files |
+| --- | --- |
+| App shell, evaluation state, sprint actions, theme and report details | `src/App.jsx`, `src/App.css` |
+| React providers, errors and notifications | `src/main.jsx`, `src/configStore.jsx`, `src/ErrorBoundary.jsx`, `src/notify.jsx` |
+| Admin unlock and local passphrase setup | `src/components/AdminUnlock.jsx`, `src/localPasskey.js`, `src/configStore.jsx` |
+| Default configuration, migration and validation | `src/constants.js`, `src/configValidation.js` |
+| Date math, bands, score totals and time off | `src/utils.js`, `src/scoring.js`, `src/availability.js` |
+| Usage, JSON datasets and shared persistence | `src/restrictedHolidays.js`, `src/bulkIO.js`, `worker/worker.js`, `worker/storage.js` |
+| Charts and reports | `src/analytics.js`, `src/analyticsCharts.js`, `src/pdfReport.js` |
+| View components and interaction patterns | `src/components/`, [Frontend](docs/FRONTEND.md) |
+| Test infrastructure | `e2e.config.ts`, `tests/serve.mjs`, `tests/`, `worker/*.test.mjs` |
 
-### Pro-rata mechanism
-- Quarter = 90 calendar days, base score = 90 points (configurable)
-- Daily rate = base ÷ total working days in quarter
-- Sprint base points = daily rate × working days in sprint
-- Allotted hours = capacity (default 7 hrs/day) × working days
-- Locked sprints are immutable; daily rate recalculates only for future sprints
+## Shared storage
 
-### Four parameters (weights configurable, should sum to 1.0; defaults in `src/constants.js`)
-All measured **in the current Sprint**. Shared ticket terms: **Tickets Marked Closed** (by Developer), **Tickets Reopened** (by QA/PM).
-- **Planned Hours**: (Completed hours + Collaboration hours) ÷ Allotted hours. Rework excluded; capped at 100%.
-- **Code Quality**: Team-lead grade (Outstanding/Good/Satisfactory/Needs Improvement/Unsatisfactory/Poor), cross-checked against CQI.
-- **Efficiency**: Tickets Marked Closed ÷ Tickets Assigned. Zero Assigned = no credit.
-- **Issue Persists**: Tickets Reopened ÷ Tickets Marked Closed. Each reopen counted separately. Zero Marked Closed = worst band. (Same Marked-Closed value as Efficiency.)
+Keep the local browser passphrase separate from the Worker's `ADMIN_PASSKEY` secret. Shared unlock verifies access through `GET /rh` and never uploads local data. Keep the shared passkey and its digest out of client code and Vite variables. Validate public configuration in both layers to prevent accidental publication of usage records.
 
-### Dual penalty
-Reopened tickets penalize both Planned Hours (rework time excluded) and Issue Persists (reopen ratio). Intentional by design.
+The Durable Object imports each legacy KV document once and serializes changes. Full replacements must send the document's current ETag in `If-Match`. Preserve the exact origin allowlist, request size limits and rate limits. See [Security](SECURITY.md) and [Worker rollout](worker/README.md).
 
-## Theming
+## Scoring invariants
 
-Three modes: Light (default), System (follows OS), Dark. Controlled via `data-theme` attribute on `<html>`. Persisted in localStorage. CSS uses custom properties that swap via `[data-theme="dark"]` selector. Chart.js colors are theme-aware via `theme` prop.
+- Defaults are 90 points and 6 hours per productive day. The suggested end is 84 days after the start. Adjacent sprints share a boundary date that counts only in the earlier sprint.
+- Daily rate divides the base by productive days in the evaluation. A sprint earns its base from days inside the evaluation and uses its full productive span for allotted hours. Locking freezes the sprint result until unlock. Reloading discards the evaluation.
+- `DEFAULT_CONFIG.weights` assigns 40% to Planned Hours, 20% to Code Quality, 40% to Efficiency and 0% to Issue Persistence. Exclude rework from completed and collaboration time. Count each QA reopen even if the ticket closed in an earlier sprint. Efficiency and Issue Persistence share the same closed count.
+- Use `getBand` for every threshold. Shared edges go to the lower band except when it has `exclusiveMax`. The default exceptions are 30% Planned Hours and 70% Efficiency. At 100% Efficiency the multiplier is 1.10×.
+- A missing grade earns no quality points and blocks locking the affected sprint and exporting. Zero assigned earns no efficiency credit. Zero closed uses the last configured Issue Persistence band. An inactive sprint earns zero.
 
-## Development commands
+## Change checklist
 
-```bash
-npm install    # Install dependencies
-npm run dev    # Start dev server
-npm run build  # Production build to dist/
-```
+Update [Scoring](docs/SCORING.md), the Framework tab and boundary tests when changing a rule. For a new metric, check the default weights, validation, editor, sprint controls, score table, summary, analytics and PDF together. Test saved configuration upgrades with default and customized bands. Keep release notes, `src/version.js`, package metadata and the lockfile aligned.
 
-## Common modifications
-
-- To change band thresholds or multipliers → edit `src/constants.js`
-- To add a new parameter → add bands in constants.js, update WEIGHTS, add config to METRIC_CONFIGS in SprintCard.jsx, add row in ScoreTable.jsx
-- To change daily capacity → it's a state variable in App.jsx (default 7)
-- To change quarter base → it's a state variable in App.jsx (default 90)
-- To modify theme colors → edit CSS custom properties in `src/App.css` (`:root` for light, `[data-theme="dark"]` for dark)
+See [Architecture](docs/ARCHITECTURE.md) for storage and API boundaries.

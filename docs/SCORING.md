@@ -1,142 +1,118 @@
-# Scoring Framework
+# Scoring framework
 
-> **Source of truth:** the live defaults are in [`src/constants.js`](../src/constants.js) and every rule is
-> editable in-app (Settings panel) and documented in the in-app **Framework** tab. This file explains the
-> model; when a number here and in `constants.js` disagree, `constants.js` wins.
+These examples use the [4.10.0 defaults](../src/constants.js). Review the active values in **Admin → Evaluation Parameters → View rules**. The **Framework** tab uses the active configuration for worked examples. [scoring.js](../src/scoring.js) computes each result and the quarterly summary.
 
-## Purpose
+## Quarter allocation
 
-The model turns a developer's sprint activity into a transparent, pro-rata quarterly score. A quarter is a
-fixed point pool; that pool is allocated across each sprint's productive working days, and each sprint's
-allocation is then adjusted by four weighted parameters. The goal is to keep uneven sprint lengths
-comparable while still reflecting utilization, quality, delivery, and defect recurrence.
-
-## Quarter Allocation
+The financial quarter is a label. The evaluation dates determine which productive days count toward the base score. Both endpoints are inclusive. Count weekdays excluding company holidays. A holiday on a weekend removes no additional day.
 
 ```text
-totalWorkingDays = weekdays (Mon–Fri) between quarterStart and quarterEnd, minus holidays
-dailyRate        = quarterBase / totalWorkingDays
-sprintBasePoints = dailyRate * sprintWorkingDays
-allottedHours    = dailyCapacity * sprintWorkingDays
+daily rate        = quarter base / productive days in evaluation period
+sprint base       = daily rate × productive sprint days inside the period
+allotted hours    = daily capacity × productive days in the whole sprint
+allocated points  = sprint base × parameter weight
+achieved points   = allocated points × parameter multiplier
+sprint score      = sum of the four achieved values
+quarter score     = sum of sprint scores
 ```
 
-| Setting | Default |
+The default base is **90 points** and daily capacity is **6 hours**. The daily rate is zero if there are no productive days. The summary clamps remaining days and remaining base at zero. A multiplier above 1 can lift achieved points above the allocation. A negative multiplier can deduct points.
+
+- The suggested end date is 84 days after the start. Locking an untouched period creates drafts at 14-day intervals. Successive sprints share an endpoint, counted only by the earlier sprint. Other manually entered overlaps can double-count days.
+- A sprint crossing the period boundary uses the full sprint to calculate percentages. For example, ten working days with four inside the period give 60 allotted hours and four days of base credit.
+- The quarter denominator excludes company holidays. A developer's restricted holiday reduces that sprint's allotted hours and, if inside the period, its base points. It does not change the quarter's daily rate.
+
+## Parameters
+
+Each input is for the current sprint. Negative hour and ticket counts are treated as zero. A sprint with no hours and no assigned, closed or reopened tickets scores **zero across all four parameters**, including Code Quality. Weights should total 100%. The app warns if they do not.
+
+| Parameter | Default weight | Calculation |
+| --- | ---: | --- |
+| Planned Hours | 40% | (Completed hours + collaboration hours) ÷ allotted hours × 100. Exclude rework. Band lookup caps utilization at 100%. |
+| Code Quality | 20% | The team lead selects a grade, cross-checked against the CQI. |
+| Efficiency | 40% | Tickets Marked Closed by the developer ÷ Tickets Assigned × 100. Closing more than assigned can exceed 100%. |
+| Issue Persistence | 0% | Tickets Reopened by QA ÷ Tickets Marked Closed × 100. Each reopen counts. |
+
+Efficiency and Issue Persistence share one **Tickets Marked Closed** value. QA can reopen work closed in this sprint or earlier for failed acceptance criteria, regression bugs, unmet technical standards, environment errors or similar issues. QA may act directly or on a recommendation from Product Management, the Engineering Team Lead or the Engineering Manager.
+
+Rework hours stay out of Planned Hours. Reopens can also lower the Issue Persistence multiplier. With its default 0% weight, that second effect contributes zero points.
+
+## Band boundaries in 4.10.0
+
+[Band lookup](../src/utils.js) rounds the percentage to six decimal places before comparing it to the numeric bounds. This keeps 2.4 hours out of 6 at exactly 40%. The displayed percentage may be rounded further.
+
+A band normally covers **(min, max]**. At a shared edge the lower band receives the exact value. The bottom band includes its minimum. A band with **Below max** checked (`exclusiveMax: true`) excludes its maximum and gives that value to the band starting there. The labels are shorthand for these numeric ranges. For example, 90.5% Efficiency falls in `91-100%`.
+
+| Planned Hours | Percentage p | Multiplier |
+| --- | --- | ---: |
+| 91-100 | 90 < p ≤ 100 | 1.75× |
+| 81-90 | 80 < p ≤ 90 | 1.50× |
+| 71-80 | 70 < p ≤ 80 | 1.20× |
+| 61-70 | 60 < p ≤ 70 | 1.00× |
+| 51-60 | 50 < p ≤ 60 | 0.75× |
+| 41-50 | 40 < p ≤ 50 | 0.50× |
+| 30-40 | 30 ≤ p ≤ 40 | 0.30× |
+| Below 30 | 0 ≤ p < 30 | 0.00× |
+
+| Efficiency | Percentage p | Multiplier |
+| --- | --- | ---: |
+| 100%+ | p > 100 | 1.30× |
+| 91-100% | 90 < p ≤ 100 | 1.10× |
+| 81-90% | 80 < p ≤ 90 | 0.80× |
+| 70-80% | 70 ≤ p ≤ 80 | 0.40× |
+| Below 70% | 0 ≤ p < 70 | 0.20× |
+
+**Zero assignments** earn no Efficiency credit (0×). Closing zero of a positive number assigned falls in the bottom band.
+
+| Issue Persistence | Percentage p | Multiplier |
+| --- | --- | ---: |
+| 0-10% | 0 ≤ p ≤ 10 | 1.50× |
+| 11-20% | 10 < p ≤ 20 | 1.00× |
+| 21-30% | 20 < p ≤ 30 | 0.70× |
+| 31-40% | 30 < p ≤ 40 | 0.30× |
+| 40%+ | p > 40 | −0.50× |
+
+**Zero closures** select the last configured Issue Persistence band. Keep the worst band last when reordering. Its configured label appears in the workspace breakdown and PDF.
+
+### Code Quality
+
+| Grade | Multiplier |
 | --- | ---: |
-| Quarter base score | `90` |
-| Daily capacity | `6` hours |
+| Outstanding | 1.50× |
+| Good | 1.30× |
+| Satisfactory | 1.00× |
+| Needs Improvement | 0.60× |
+| Unsatisfactory | 0.30× |
+| Poor | −0.30× |
 
-## Weighted Parameters
+New sprints start with Satisfactory. If the configured list no longer contains the selected label, the open sprint earns zero Code Quality points. Select a valid grade to enable sprint locking and PDF export. A locked sprint keeps its score until unlocked, even if rules, holidays or the daily rate change. Locks are in-memory snapshots and disappear on reload.
 
-Each sprint base allocation is split across four parameters, **all measured in the current Sprint**.
-The **percentage formulas are fixed**; the **weights and the band/grade multipliers are configurable**
-and edited in-app (Admin → Evaluation Parameters). Weights should sum to 100%. The default weights
-below are the shipped starting point, not a fixed rule.
+## Worked example
 
-Two ticket terms are shared and always mean the same recorded value: **Tickets Marked Closed** (closed
-by the *Developer*) and **Tickets Reopened**. The *same* Tickets Marked Closed value is the numerator of
-Efficiency and the denominator of Issue Persistence.
+A 90-point base over 60 working days gives 1.5 points per day. Ten productive days inside the evaluation earn 15 base points and provide 60 hours of capacity.
 
-**Tickets Reopened** are reopened by **Quality Assurance** — on grounds such as *failed acceptance
-criteria, regression bugs, unmet technical standards, or environment errors* (not limited to these) —
-either on QA's own evaluation or on the recommendation of **Product Management**, the **Engineering Team
-Lead**, or the **Engineering Manager** on similar grounds (not limited to these). A ticket Reopened and
-counted in a Sprint may have been Marked Closed in **this or an earlier Sprint** — QA testing can reach
-back and reopen a previously-closed ticket.
+| Parameter | Input | Band or grade | Calculation | Points |
+| --- | --- | --- | --- | ---: |
+| Planned Hours | (40 completed + 8 collaboration) / 60 = 80% | 71-80 | 15 × 0.40 × 1.20 | 7.20 |
+| Code Quality | Lead assessment | Good | 15 × 0.20 × 1.30 | 3.90 |
+| Efficiency | 40 closed / 50 assigned = 80% | 70-80% | 15 × 0.40 × 0.40 | 2.40 |
+| Issue Persistence | 2 reopened / 40 closed = 5% | 0-10% | 15 × 0.00 × 1.50 | 0.00 |
+| **Sprint total** | | | | **13.50** |
 
-| Parameter | Default weight | What it measures (in this Sprint) | Calculation |
-| --- | ---: | --- | --- |
-| Planned Hours | 40% | Planned utilization of the developer's available time (rework excluded) | `(Completed hours + Collaboration hours) / Allotted hours * 100`, capped at 100% |
-| Code Quality | 20% | Team-lead quality judgment, cross-checked against the CQI | grade label → multiplier |
-| Efficiency | 40% | Delivery of assigned work | `Tickets Marked Closed / Tickets Assigned * 100` |
-| Issue Persistence | 0% | Defect recurrence — QA/PM reopens against tickets the developer Marked Closed (zero-weighted by default) | `Tickets Reopened / Tickets Marked Closed * 100` |
+## Holidays and date edits
 
-```text
-allocated   = sprintBasePoints * weight
-achieved    = allocated * multiplier
-sprintTotal = sum(parameter achieved values)
-```
+Admins maintain named company holidays and the optional holiday pool in **Admin → Holiday calendar**. A sprint can hold one restricted holiday, chosen from the pool on a weekday the sprint counts. A company holiday or an endpoint counted by the previous sprint is ineligible. Each developer may use one restricted holiday per calendar year. A period crossing New Year can include two across separate sprints. The workspace and PDF summarize only holidays within the period.
 
-Bands (Planned Hours, Efficiency, Issue Persistence) and Code Quality grades map percentages/labels to
-multipliers; they are configurable and listed read-only in the app. Bands are inclusive of their lower
-bound and exclusive of their upper.
+Enter an Employee ID first so the ledger can track the annual quota across evaluations. The app otherwise falls back to the name or, without either identifier, checks only this evaluation. Shared mode requires Admin unlock. The Worker's Durable Object processes changes one at a time, checking the previous claim and destination before saving a move in a single write. It rejects a conflicting claim or stale previous date.
 
-### Worked example
+Clearing a holiday or removing its sprint releases the recorded claim under its original identity. A failed release leaves the sprint and selection visible. Clear the holiday before an edit would move it outside the sprint, including changes to a shared boundary. Reversed sprint dates block locking and export.
 
-Take a quarter with `60` total productive days and a base of `90` → `dailyRate = 1.5`/day. A sprint of
-`10` productive days claims `sprintBasePoints = 1.5 × 10 = 15`, and at the default `6` hrs/day
-capacity `allottedHours = 60`. Using the shipped default weights and bands:
+## Changing the configuration
 
-| Parameter | Recorded | Percentage | Default multiplier | Weight | Achieved (`15 × weight × mult`) |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Planned Hours | 40 completed + 8 collab of 60 allotted | `48/60 = 80%` | `1.50×` (band 80–90) | 0.40 | `15 × 0.40 × 1.50 =` **9.00** |
-| Code Quality | Lead grade "Good" | — | `1.30×` | 0.20 | `15 × 0.20 × 1.30 =` **3.90** |
-| Efficiency | 16 closed of 20 assigned | `16/20 = 80%` | `0.40×` (band 71–80) | 0.40 | `15 × 0.40 × 0.40 =` **2.40** |
-| Issue Persistence | 2 reopened of 40 closed | `2/40 = 5%` | `1.50×` (band 0–10) | 0.00 | `15 × 0.00 × 1.50 =` **0.00** |
-| **Sprint total** | | | | | **15.30** |
+Use **Evaluation Parameters → Import JSON** for a saved scoring configuration. It contains weights, grade options, bands, ISO company holiday strings, names and the restricted pool. [Bulk data files](../samples/README.md) have a separate format. The browser and Worker reject empty configurations, unknown fields and unrelated datasets such as private usage exports. The configuration loader validates calendar dates, converts numeric strings to numbers, reads a null maximum as unbounded, and requires a boolean for `exclusiveMax` when present.
 
-The sprint earned `15.30` against its `15`-point base allocation. Retune any weight, band multiplier,
-or grade in the Admin panel and every number above moves with it — the in-app **Framework** tab
-recomputes this example against the live configuration.
+For pre-version-2 bands, migration updates only rows matching the old default label and bounds without an explicit `exclusiveMax`. It retains custom multipliers, renamed bands and edited ranges. The resulting configuration carries `bandsVersion: 2`. If shifting an Efficiency threshold would split a previously shared edge, the original Efficiency group is preserved together. Check that custom ranges cover all expected values. Overlapping matches use the first matching row, and a gap falls through to the last row.
 
-Edge behaviours reflected by the formulas: Planned Hours is **capped at 100%**; **zero assigned
-tickets** gives Efficiency no credit (`0×`, distinct from closing 0 of N); and **zero closed tickets**
-forces Issue Persistence to its worst band rather than letting a sprint dodge reopen penalties.
+## Verification
 
-## Cross-quarter & shared-boundary sprints
-
-- A sprint that spans the quarter boundary uses its **full length** for hours and percentages, but only its
-  **in-quarter** productive days claim base points for this quarter.
-- Auto-generated sprints begin on the day the previous one ends; that shared boundary day is counted in the
-  earlier sprint only, so per-sprint days tile the quarter exactly and the base is never over-allocated.
-
-## Holidays, restricted holidays & availability
-
-- The **Holiday calendar manager** (`components/HolidayManager.jsx`) manages both lists one year at a time
-  (2025–2050); editing is passkey-gated. Company holidays and restricted-holiday pool entries can be named.
-- **Company holidays** are excluded from productive days alongside weekends. A holiday that falls on a
-  weekend is recorded but has **no additional impact** — weekends are already non-working, so it is counted
-  once, never twice.
-- **Restricted (optional) holidays** come from an **admin-declared pool** (`config.restrictedHolidayPool`,
-  named + dated). A developer avails **one per calendar year**, chosen per sprint from that pool. The quota
-  is enforced within the evaluation and per developer by Employee ID: when the Cloudflare Worker backend is
-  configured it is **server-authoritative** (the Worker's `/rh/claim` rejects a second date for the same
-  dev+year with 409, and recording requires the passkey) so it holds **across machines**; without a backend
-  it falls back to a per-browser ledger (`src/restrictedHolidays.js`). An availed restricted holiday is
-  excluded from that sprint's productive days exactly like a company holiday.
-- Because scoring is **pro-rata to productive days**, holidays and restricted leave shrink the point pool
-  proportionally: the target scales down with the time away, so approved leave is **never counted as
-  underperformance**. The Availability & time-off summary (`src/availability.js`) states this in the app and
-  in the PDF report in constructive, no-fault language.
-
-## Integrity rules
-
-- A sprint with **no hours and no tickets** scores zero — the default grade never awards free points.
-- **Zero assigned tickets** earns no efficiency credit (0×), distinct from closing 0 of N assigned.
-- If `closedTickets` is zero, Issue Persistence is forced to its worst band, so a sprint cannot dodge reopen
-  penalties by closing no tickets.
-- `computeSprintResult` clamps numeric inputs with `Math.max(0, parseFloat(value) || 0)`, so negative input
-  cannot produce invalid scores.
-- Remaining quarter allocation is clamped at zero and never reads negative.
-
-## Dual penalty
-
-Reopened tickets are intentionally penalized twice: rework is excluded from completed hours (reducing
-Planned Hours credit) **and** reopened tickets raise the Issue Persistence ratio. This is a business rule,
-not a bug.
-
-## Locked sprint behavior
-
-Locking a sprint snapshots its computed result. Later quarter, holiday, or config changes do not rewrite a
-locked sprint's score unless it is unlocked and locked again.
-
-## Test coverage
-
-Scoring, edge-case, and availability/restricted-holiday tests live in `tests/`:
-
-- `scoring.test.mjs` — working-day counting, band lookup, weighted scoring, zero-done, aggregation.
-- `edge-cases.test.mjs` — boundaries, timezone, config validation, PDF sanitizer.
-- `holidays-rh.test.mjs` — weekend holidays, the restricted-holiday quota ledger, and the availability summary.
-
-```bash
-npm run test
-```
+Use `npm test` for calculation, migration, validation and calendar tests. Run `node --test worker/*.test.mjs` to verify API behavior and storage. Run `npm run test:e2e` for Chromium coverage of the workspace, PDF and holiday workflows. See [Contributing](../CONTRIBUTING.md) for setup.

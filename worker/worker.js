@@ -1,132 +1,181 @@
-// Cloudflare Worker: authoritative shared state for the Performance Evaluation Centre.
-//
-//   GET  /config       -> current shared scoring config JSON (public read; "null" if unset)
-//   PUT  /config       -> requires header X-Passkey; validates JSON and persists to KV.
-//
-//   GET  /rh           -> the restricted-holiday ledger { [devKey]: { [year]: entry } } (public read)
-//   POST /rh/claim     -> requires X-Passkey; body { devKey, year, entry:{date,...} }.
-//                         SERVER enforces one restricted holiday per developer per calendar
-//                         year: a second, different date for the same dev+year returns 409.
-//   POST /rh/release   -> requires X-Passkey; body { devKey, year }. Frees the slot.
-//
-// This makes the "one per year" quota authoritative across machines (not just per-browser).
-// Bindings (see wrangler.toml): KV namespace CONFIG, secret PASSKEY.
+import { validateConfig } from "../src/configValidation.js";
+import { isISODate } from "../src/utils.js";
+import { createAuthority, DOCUMENT_LIMIT, forward } from "./storage.js";
 
-const cors = (origin) => ({
-  "Access-Control-Allow-Origin": origin || "*",
-  "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, X-Passkey",
-  "Access-Control-Max-Age": "86400",
-});
+const CLAIM_LIMIT = 16 * 1024;
+const encoder = new TextEncoder();
+const routes = new Map([
+  ["/config", ["GET", "PUT"]],
+  ["/rh", ["GET", "PUT"]],
+  ["/rh/claim", ["POST"]],
+  ["/rh/release", ["POST"]],
+]);
 
-// Constant-time compare so the endpoint doesn't leak the key length/prefix via timing.
-function safeEqual(a, b) {
-  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
-  let out = 0;
-  for (let i = 0; i < a.length; i++) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return out === 0;
+// Bound the stream itself. Content-Length can be absent.
+async function readBody(request, limit) {
+  if (Number(request.headers.get("Content-Length")) > limit) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0, text = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) return text + decoder.decode();
+    bytes += value.byteLength;
+    if (bytes > limit) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
 }
 
-const RH_KEY = "rhLedger";
-
-async function readLedger(env) {
-  try { return JSON.parse(await env.CONFIG.get(RH_KEY)) || {}; } catch { return {}; }
+function matchesPasskey(input, secret) {
+  if (!input || input.length > 256) return false;
+  let diff = input.length ^ secret.length;
+  for (let i = 0; i < 256; i++) diff |= (input.charCodeAt(i) || 0) ^ (secret.charCodeAt(i) || 0);
+  return diff === 0;
 }
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    const headers = { ...cors(request.headers.get("Origin")), "Content-Type": "application/json" };
-    const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers });
-    const authed = () => Boolean(env.PASSKEY) && safeEqual(request.headers.get("X-Passkey") || "", env.PASSKEY);
-
-    if (request.method === "OPTIONS") return new Response(null, { headers });
-
-    /* ---- shared scoring config ---- */
-    if (url.pathname === "/config") {
-      if (request.method === "GET") {
-        const cfg = await env.CONFIG.get("scoring");
-        return new Response(cfg || "null", { headers });
-      }
-      if (request.method === "PUT") {
-        if (!authed()) return json({ error: "Invalid passkey" }, 401);
-        const body = await request.text();
-        try { JSON.parse(body); } catch { return json({ error: "Invalid JSON" }, 400); }
-        await env.CONFIG.put("scoring", body);
-        return json({ ok: true });
-      }
-      return json({ error: "Method not allowed" }, 405);
+    const { pathname } = new URL(request.url);
+    const { method } = request;
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Vary": "Origin",
+    });
+    const error = (status, message) => new Response(JSON.stringify({ error: message }), { status, headers });
+    const origin = request.headers.get("Origin");
+    if (origin !== null) {
+      const allowed = (env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim());
+      if (!origin || origin === "null" || !allowed.includes(origin)) return error(403, "Origin not allowed");
+      headers.set("Access-Control-Allow-Origin", origin);
     }
+    headers.set("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS");
+    headers.set("Access-Control-Allow-Headers", "Content-Type, X-Passkey, If-Match");
+    headers.set("Access-Control-Expose-Headers", "ETag, Retry-After");
+    if (!routes.has(pathname)) return error(404, "Not found");
+    if (method === "OPTIONS") return new Response(null, { status: 204, headers });
+    if (!routes.get(pathname).includes(method)) return error(405, "Method not allowed");
 
-    /* ---- restricted-holiday quota ledger ----
-       ponytail: KV read-modify-write is not atomic; two simultaneous claims for the
-       same dev+year could both pass. Fine for this low-volume internal tool; move to a
-       Durable Object if real concurrency ever needs true atomicity. */
-    if (url.pathname === "/rh") {
-      // Read is passkey-gated too: the ledger holds employee IDs and their usage.
-      if (request.method === "GET") {
-        if (!authed()) return json({ error: "Invalid passkey" }, 401);
-        return json({ ok: true, ledger: await readLedger(env) });
-      }
-      if (request.method === "PUT") {                // bulk replace (admin import) — passkey-gated
-        if (!authed()) return json({ error: "Invalid passkey" }, 401);
-        let body;
-        try { body = JSON.parse(await request.text()); } catch { return json({ error: "Invalid JSON" }, 400); }
-        if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Ledger must be an object" }, 400);
-        // Validate every dev/year entry so a hand-crafted PUT can't store malformed data.
-        for (const dev of Object.keys(body)) {
-          const byYear = body[dev];
-          if (!byYear || typeof byYear !== "object" || Array.isArray(byYear)) return json({ error: `Malformed ledger at "${dev}"` }, 400);
-          for (const yr of Object.keys(byYear)) {
-            const e = byYear[yr];
-            if (!e || typeof e !== "object" || typeof e.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(e.date) || e.date.slice(0, 4) !== yr) {
-              return json({ error: `Malformed entry at ${dev}/${yr}` }, 400);
-            }
-          }
+    try {
+      if (pathname !== "/config" || method !== "GET") {
+        const secret = env.ADMIN_PASSKEY;
+        if (!/^[!-~]{32,256}$/.test(secret || "") || secret === env.PASSKEY) {
+          return error(503, "Admin access unavailable");
         }
-        await env.CONFIG.put(RH_KEY, JSON.stringify(body));
-        return json({ ok: true, ledger: body });
+        const key = request.headers.get("CF-Connecting-IP") || "unknown";
+        const { success } = await env.AUTH_LIMITER.limit({ key });
+        if (!success) {
+          headers.set("Retry-After", "60");
+          return error(429, "Too many requests");
+        }
+        if (!matchesPasskey(request.headers.get("X-Passkey"), secret)) return error(401, "Invalid passkey");
       }
-      return json({ error: "Method not allowed" }, 405);
+      let body;
+      if (method !== "GET") {
+        const type = request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+        if (type !== "application/json" || request.headers.has("Content-Encoding")) {
+          return error(415, "Expected uncompressed application/json");
+        }
+        try { body = await readBody(request, method === "POST" ? CLAIM_LIMIT : DOCUMENT_LIMIT); }
+        catch { return error(400, "Invalid body"); }
+        if (body === null) return error(413, "Body too large");
+      }
+      // Forward only a bounded body and precondition. Credentials stop here.
+      const etag = request.headers.get("If-Match");
+      if (method === "PUT" && !etag) return error(428, "If-Match required");
+      const internal = new Request("https://state.internal" + pathname, {
+        method, body, headers: etag ? { "If-Match": etag } : {},
+      });
+      const response = await forward(internal, env);
+      if (response.headers.has("ETag")) headers.set("ETag", response.headers.get("ETag"));
+      return new Response(response.body, { status: response.status, headers });
+    } catch {
+      return error(503, "Service unavailable");
     }
-
-    if (url.pathname === "/rh/claim" || url.pathname === "/rh/release") {
-      if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
-      if (!authed()) return json({ error: "Invalid passkey" }, 401);
-
-      let b;
-      try { b = JSON.parse(await request.text()); } catch { return json({ error: "Invalid JSON" }, 400); }
-      const devKey = typeof b.devKey === "string" ? b.devKey.trim() : "";
-      const year = typeof b.year === "string" ? b.year : "";
-      if (!devKey || !/^\d{4}$/.test(year)) return json({ error: "devKey and 4-digit year required" }, 400);
-
-      const ledger = await readLedger(env);
-      const existing = (ledger[devKey] && ledger[devKey][year]) || null;
-
-      if (url.pathname === "/rh/claim") {
-        const entry = b.entry && typeof b.entry === "object" && !Array.isArray(b.entry) ? b.entry : null;
-        if (!entry || typeof entry.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) {
-          return json({ error: "entry.date (YYYY-MM-DD) required" }, 400);
-        }
-        if (entry.date.slice(0, 4) !== year) return json({ error: "entry.date must fall in the given year" }, 400);
-        // The quota: a different date already recorded for this dev+year is rejected.
-        if (existing && existing.date !== entry.date) {
-          return json({ error: "already used", existing, message: `Already used the ${year} restricted holiday on ${existing.date}.` }, 409);
-        }
-        ledger[devKey] = { ...(ledger[devKey] || {}), [year]: entry };
-        await env.CONFIG.put(RH_KEY, JSON.stringify(ledger));
-        return json({ ok: true, ledger });
-      }
-
-      // release
-      if (ledger[devKey] && ledger[devKey][year]) {
-        delete ledger[devKey][year];
-        if (Object.keys(ledger[devKey]).length === 0) delete ledger[devKey];
-        await env.CONFIG.put(RH_KEY, JSON.stringify(ledger));
-      }
-      return json({ ok: true, ledger });
-    }
-
-    return json({ error: "Not found" }, 404);
   },
 };
+
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const validKey = key => typeof key === "string" && key.length <= 256 && !!key.trim();
+const validYear = year => typeof year === "string" && /^\d{4}$/.test(year);
+const validDate = (date, year) => isISODate(date) && date.slice(0, 4) === year;
+const entryFields = ["date", "empId", "label", "name", "sprintName", "quarterLabel"];
+function validEntry(entry, year) {
+  return isObject(entry) && validDate(entry.date, year) &&
+    Object.entries(entry).every(([key, value]) => entryFields.includes(key) && typeof value === "string");
+}
+function validLedger(value) {
+  return isObject(value) && Object.entries(value).every(([dev, years]) =>
+    validKey(dev) && isObject(years) && Object.entries(years).every(([year, entry]) =>
+      validYear(year) && validEntry(entry, year)));
+}
+function validSettings(value) {
+  try { return validateConfig(value); } catch { return false; }
+}
+
+function reply(data, status = 200, etag) {
+  return Response.json(data, { status, headers: etag ? { ETag: etag } : {} });
+}
+
+async function handleRequest(request, env, store) {
+  const { pathname } = new URL(request.url);
+  const settings = pathname === "/config";
+  const key = settings ? "scoring" : "rhLedger";
+  const validate = settings ? validSettings : validLedger;
+  const { value, etag } = await store.read(key, raw => (settings && raw === null) || validate(raw));
+  if (request.method === "GET") return reply(settings ? value : { ok: true, ledger: value }, 200, etag);
+
+  let data;
+  try { data = await request.json(); } catch { return reply({ error: "Invalid JSON" }, 400); }
+  if (request.method === "PUT") {
+    if (request.headers.get("If-Match") !== etag) return reply({ error: "Document changed" }, 412);
+    if (!validate(data)) return reply({ error: "Invalid document" }, 400);
+    const next = await store.write(key, data);
+    return reply(settings ? { ok: true } : { ok: true, ledger: data }, 200, next);
+  }
+
+  const claiming = pathname === "/rh/claim";
+  if (!validKey(data?.devKey) || !validYear(data.year) || (claiming && !validEntry(data.entry, data.year))) {
+    return reply({ error: "Invalid holiday request" }, 400);
+  }
+  const { devKey, year } = data;
+  const old = claiming ? data.previous : data;
+  const ledger = value;
+  if (old !== undefined) {
+    if (!validKey(old?.devKey) || !validYear(old.year) || !validDate(old.date, old.year)) {
+      return reply({ error: "Invalid recorded slot" }, 400);
+    }
+    const byYear = Object.hasOwn(ledger, old.devKey) && ledger[old.devKey];
+    if (!claiming && !byYear?.[old.year]) return reply({ ok: true, ledger }, 200, etag);
+    if (byYear?.[old.year]?.date !== old.date) {
+      return reply({ message: "Holiday record changed. Check Developer usage in Admin." }, 409);
+    }
+    delete byYear[old.year];
+    if (!Object.keys(byYear).length) delete ledger[old.devKey];
+  }
+  if (claiming) {
+    const existing = Object.hasOwn(ledger, devKey) && ledger[devKey][year];
+    if (existing && existing.date !== data.entry.date) {
+      return reply({ message: `Already used the ${year} restricted holiday on ${existing.date}.` }, 409);
+    }
+    const years = Object.hasOwn(ledger, devKey) ? ledger[devKey] : {};
+    Object.defineProperty(ledger, devKey, {
+      value: { ...years, [year]: data.entry }, enumerable: true, configurable: true, writable: true,
+    });
+    if (encoder.encode(JSON.stringify(ledger)).length > DOCUMENT_LIMIT) {
+      return reply({ error: "Ledger too large" }, 413);
+    }
+  }
+  const next = await store.write(key, ledger);
+  return reply({ ok: true, ledger }, 200, next);
+}
+
+export const SharedState = createAuthority(async (...args) => {
+  try { return await handleRequest(...args); }
+  catch { return reply({ error: "Storage unavailable" }, 503); }
+});

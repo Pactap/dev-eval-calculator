@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { createSprint } from "./constants.js";
-import { countWorkingDays, countWorkingDaysInWindow, parseLocalDate, toISO, generateSprintPeriods, evaluationEndFrom, effectiveCountStart, isWeekend, formatDate } from "./utils.js";
+import { countWorkingDays, countWorkingDaysInWindow, parseLocalDate, generateSprintPeriods, evaluationEndFrom, effectiveCountStart, isWeekend, formatDate } from "./utils.js";
 import { computeSprintResult, computeQuarterlySummary } from "./scoring.js";
 import { devKeyOf, yearOf, canonicalEmpId } from "./restrictedHolidays.js";
 import { useConfig } from "./configStore.jsx";
@@ -181,6 +181,7 @@ export default function DevEvaluationCalculator() {
   const [quarterStart, setQuarterStart] = useState("");
   const [quarterEnd, setQuarterEnd] = useState("");
   const [endEdited, setEndEdited] = useState(false); // true once the user manually sets the end date
+  const [rhBusy, setRhBusy] = useState(false);
   const [quarterLocked, setQuarterLocked] = useState(false);
   const [quarterBase, setQuarterBase] = useState(90);
   const [dailyCapacity, setDailyCapacity] = useState(6);
@@ -204,47 +205,60 @@ export default function DevEvaluationCalculator() {
     setEndEdited(Boolean(v)); // clearing the end re-enables auto-fill from start
   };
 
-  const updateSprint = (i, f, v) => setSprints(p => p.map((s, j) => j === i ? { ...s, [f]: v } : s));
-  const addSprint = () => {
-    // New sprint begins on the previous sprint's end date (shared boundary).
-    const lastSprint = sprints[sprints.length - 1];
-    const nextStart = lastSprint.endDate || "";
-    setSprints(p => [...p, createSprint({ name: `Sprint ${p.length + 1}`, startDate: nextStart })]);
-    notify.info(`Sprint ${sprints.length + 1} added.`);
-  };
-  const removeSprint = (i) => {
-    const name = sprints[i]?.name || `Sprint ${i + 1}`;
-    setSprints(p => p.filter((_, j) => j !== i));
-    notify.info(`${name} removed.`);
+  // Editing a neighbour can move the shared boundary onto a claimed date.
+  const keepsHolidays = (next) => {
+    const stranded = next.find((s, i) => s.restrictedHoliday && (
+      !s.startDate || !s.endDate || s.restrictedHoliday > s.endDate ||
+      s.restrictedHoliday < effectiveCountStart(s.startDate, next[i - 1]?.endDate)
+    ));
+    if (stranded) notify.error(`Clear the restricted holiday on ${stranded.name} before changing this date range.`);
+    return !stranded;
   };
 
-  // Mark (or clear, with "") a developer's restricted holiday on a sprint. Enforces
-  // the one-per-calendar-year quota against both the current evaluation and the
-  // cross-quarter per-developer ledger, and rejects invalid dates so the toast
-  // explains exactly why. On rejection the sprint state is left unchanged, which
-  // reverts the (uncontrolled) date input to its prior value.
+  const updateSprint = (i, field, value) => {
+    const next = sprints.map((s, j) => j === i ? { ...s, [field]: value } : s);
+    if ((field === "startDate" || field === "endDate") && !keepsHolidays(next)) return;
+    setSprints(next);
+  };
+
+  const addSprint = () => {
+    const names = new Set(sprints.map(s => s.name));
+    let n = sprints.length + 1;
+    while (names.has(`Sprint ${n}`)) n++;
+    const name = `Sprint ${n}`;
+    setSprints([...sprints, createSprint({ name, startDate: sprints.at(-1).endDate })]);
+    notify.info(`${name} added.`);
+  };
+
+  const clearHoliday = async (sprint, remove = false) => {
+    const { id, restrictedHoliday: date, restrictedHolidayKey: key } = sprint;
+    if (remove && !keepsHolidays(sprints.filter(s => s.id !== id))) return;
+    setRhBusy(true);
+    try {
+      if (date && key) await releaseRh(key, yearOf(date), date);
+      if (remove) {
+        setSprints(list => list.filter(s => s.id !== id));
+        notify.info(`${sprint.name || "Sprint"} removed.`);
+      } else {
+        setSprints(list => list.map(s => s.id === id ? { ...s, restrictedHoliday: "", restrictedHolidayKey: "" } : s));
+      }
+    } catch (err) {
+      notify.error(err.message);
+    } finally {
+      setRhBusy(false);
+    }
+  };
+
   const setSprintRestrictedHoliday = async (i, date) => {
     const sprint = sprints[i];
     const devKey = devKeyOf(reportMeta);
-    const prev = sprint.restrictedHoliday || "";
-    // With a server, recording an RH is an authenticated write.
+    const prev = sprint.restrictedHoliday;
     if (!rhWritable) {
-      notify.error("Unlock in Scoring rules (passkey) to record restricted holidays.");
+      notify.error("Unlock Admin to record restricted holidays.");
       return;
     }
-    // Release the prior claim under the identity it was RECORDED with — which may
-    // differ from the current reportMeta if the Employee ID was edited since — so
-    // the ledger entry is never orphaned (which would wrongly block the next one).
-    const releasePrev = () => (prev && sprint.restrictedHolidayKey)
-      ? releaseRh(sprint.restrictedHolidayKey, yearOf(prev))
-      : Promise.resolve();
-
-    if (!date) {                                  // clear
-      await releasePrev();
-      setSprints(p => p.map((s, j) => (j === i ? { ...s, restrictedHoliday: "", restrictedHolidayKey: "" } : s)));
-      return;
-    }
-    if (date === prev) return;                    // no change
+    if (!date) return clearHoliday(sprint);
+    if (date === prev) return;
 
     // The date must be one the admin declared in the restricted-holiday pool.
     if (!restrictedHolidayPool.some(e => e.date === date)) {
@@ -286,23 +300,28 @@ export default function DevEvaluationCalculator() {
       return;
     }
 
-    // The server claim is the final arbiter (it enforces the quota across machines);
-    // on rejection the sprint stays unchanged, reverting the dropdown.
+    const previous = prev && sprint.restrictedHolidayKey
+      ? { devKey: sprint.restrictedHolidayKey, year: yearOf(prev), date: prev }
+      : undefined;
+    setRhBusy(true);
     try {
-      await releasePrev();                        // drop the old entry before writing the new one
       if (devKey) {
         await claimRh(devKey, year, {
           date,
           sprintName: sprint.name || `Sprint ${i + 1}`,
           quarterLabel: reportMeta.quarterLabel || "",
           empId: canonicalEmpId(reportMeta.empId),
-        });
+        }, previous);
+      } else if (previous) {
+        await releaseRh(previous.devKey, previous.year, prev);
       }
     } catch (err) {
       notify.error(err.message);
       return;
+    } finally {
+      setRhBusy(false);
     }
-    setSprints(p => p.map((s, j) => (j === i ? { ...s, restrictedHoliday: date, restrictedHolidayKey: devKey } : s)));
+    setSprints(p => p.map(s => (s.id === sprint.id ? { ...s, restrictedHoliday: date, restrictedHolidayKey: devKey } : s)));
     notify.success(`Restricted holiday recorded for ${formatDate(date)}${devKey ? "" : " (add an Employee ID to track it across quarters)"}.`);
   };
 
@@ -408,7 +427,9 @@ export default function DevEvaluationCalculator() {
 
   const lockedCount = useMemo(() => sprints.filter(s => s.locked).length, [sprints]);
 
-  const canExport = Boolean(quarterStart && quarterEnd && totalWorkingDays > 0
+  const reversedDates = sprints.map(s => Boolean(s.endDate && s.startDate > s.endDate));
+  const invalidSprint = sprintResults.some((r, i) => r.missingGrade || reversedDates[i]);
+  const canExport = Boolean(!invalidSprint && !rhBusy && quarterStart && quarterEnd && totalWorkingDays > 0
     && sprintResults.some(r => r.wdTotal > 0)
     && String(reportMeta.empId || "").trim());
 
@@ -498,7 +519,7 @@ export default function DevEvaluationCalculator() {
                 <button
                   className={`btn btn--primary btn--export${!canExport ? " btn--inactive" : ""}`}
                   onClick={handleExportPdf}
-                  disabled={exporting}
+                  disabled={exporting || invalidSprint || rhBusy}
                   aria-disabled={!canExport || undefined}
                   title={canExport ? "Export a formatted PDF report" : "Add the evaluation period, Employee ID, and sprint data first"}
                 >
@@ -597,10 +618,12 @@ export default function DevEvaluationCalculator() {
                 dailyRate={dailyRate}
                 restrictedHolidayPool={restrictedHolidayPool}
                 rhWritable={rhWritable}
+                rhBusy={rhBusy}
+                reversed={reversedDates[idx]}
                 onUpdate={(f, v) => updateSprint(idx, f, v)}
                 onSetRestrictedHoliday={(date) => setSprintRestrictedHoliday(idx, date)}
                 onToggleLock={() => toggleLock(idx)}
-                onRemove={() => removeSprint(idx)}
+                onRemove={() => clearHoliday(s, true)}
                 canRemove={sprints.length > 1 && !s.locked}
               />
             ))}

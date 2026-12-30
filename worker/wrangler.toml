@@ -2,10 +2,27 @@ name = "pec-config"
 main = "worker.js"
 compatibility_date = "2024-11-01"
 
-# Created by `wrangler kv namespace create CONFIG` — paste the printed id here.
+# Read only on first access to migrate each legacy document.
 kv_namespaces = [
   { binding = "CONFIG", id = "7b417cbe729f43ceaded244d23b0a5bd" }
 ]
 
-# PASSKEY is a secret, not set here. Add it with:
-#   npx wrangler secret put PASSKEY
+[[durable_objects.bindings]]
+name = "SHARED_STATE"
+class_name = "SharedState"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SharedState"]
+
+# Set ADMIN_PASSKEY as a new Worker secret. Never reuse the old client-verified key.
+[vars]
+ALLOWED_ORIGINS = "https://pactap.github.io"
+
+[[ratelimits]]
+name = "AUTH_LIMITER"
+namespace_id = "41001"
+
+[ratelimits.simple]
+limit = 30
+period = 60

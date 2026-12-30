@@ -54,8 +54,9 @@ export function QuarterConfig({
 
       <div className="quarter-config__inputs">
         <div className="quarter-config__field">
-          <label className="label">Financial quarter <span className="quarter-config__req">*</span></label>
+          <label className="label" htmlFor="quarterLabel">Financial quarter <span className="quarter-config__req">*</span></label>
           <select
+            id="quarterLabel" required
             value={quarterLabel || ""}
             disabled={quarterLocked}
             className={`input${lockedCls}${invCls("quarter", !quarterLabel)}`}
@@ -67,9 +68,10 @@ export function QuarterConfig({
           </select>
         </div>
         <div className="quarter-config__field">
-          <label className="label">Evaluation Start Date <span className="quarter-config__req">*</span></label>
+          <label className="label" htmlFor="quarterStart">Evaluation Start Date <span className="quarter-config__req">*</span></label>
           <input
             type="date"
+            id="quarterStart" required
             value={quarterStart}
             disabled={quarterLocked}
             className={`input${lockedCls}${invCls("start", !quarterStart)}`}
@@ -78,9 +80,10 @@ export function QuarterConfig({
           />
         </div>
         <div className="quarter-config__field">
-          <label className="label">Evaluation End Date <span className="quarter-config__req">*</span></label>
+          <label className="label" htmlFor="quarterEnd">Evaluation End Date <span className="quarter-config__req">*</span></label>
           <input
             type="date"
+            id="quarterEnd" required
             value={quarterEnd}
             disabled={quarterLocked}
             className={`input${lockedCls}${invCls("end", !quarterEnd)}`}
@@ -89,9 +92,10 @@ export function QuarterConfig({
           />
         </div>
         <div className="quarter-config__field--sm">
-          <label className="label">Base score <span className="quarter-config__req">*</span></label>
+          <label className="label" htmlFor="quarterBase">Base score <span className="quarter-config__req">*</span></label>
           <input
             type="number"
+            id="quarterBase" required
             value={quarterBase}
             disabled={quarterLocked}
             className={`input${lockedCls}${invCls("base", !(quarterBase > 0))}`}
@@ -100,9 +104,10 @@ export function QuarterConfig({
           />
         </div>
         <div className="quarter-config__field--sm">
-          <label className="label">Capacity Per Developer (Hrs/Day) <span className="quarter-config__req">*</span></label>
+          <label className="label" htmlFor="dailyCapacity">Capacity Per Developer (Hrs/Day) <span className="quarter-config__req">*</span></label>
           <input
             type="number"
+            id="dailyCapacity" required
             value={dailyCapacity}
             disabled={quarterLocked}
             className={`input${lockedCls}${invCls("capacity", !(dailyCapacity > 0))}`}

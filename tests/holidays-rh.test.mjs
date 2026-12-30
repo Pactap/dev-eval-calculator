@@ -80,6 +80,15 @@ test("summarizeAvailability attaches company holiday names and restricted-holida
   assert.equal(a.restrictedHolidays[0].date, "2026-03-13");
 });
 
+test("availability counts only restricted holidays within the period across years", () => {
+  const a = summarizeAvailability({
+    quarterStart: "2026-12-31", quarterEnd: "2027-01-04",
+    sprints: ["2025-12-31", "2027-01-04", "2026-12-31", "2028-01-03"].map(restrictedHoliday => ({ restrictedHoliday })),
+  });
+  assert.deepEqual(a.restrictedHolidays.map(h => h.date), ["2026-12-31", "2027-01-04"]);
+  assert.equal(a.dilutedDays, 2);
+});
+
 test("summarizeAvailability excludes holidays outside the quarter window", () => {
   const a = summarizeAvailability({
     quarterStart: "2026-04-01",
@@ -222,4 +231,24 @@ test("importDeveloperUsage enforces one restricted holiday per developer per yea
     { employeeId: "PT-1", date: "2026-03-06", name: "Holi" },
     { employeeId: "pt-1", date: "2026-06-05", name: "Raksha Bandhan" }, // same dev (normalized), same year
   ] }), /already has a 2026 restricted holiday/);
+});
+
+test("releasing an already empty slot is safe but cannot erase a replacement", () => {
+  clearRh("absent", "2026", "2026-06-01");
+  recordRh("absent", "2026", { date: "2026-06-02" });
+  assert.throws(() => clearRh("absent", "2026", "2026-06-01"));
+  assert.equal(rhUsage("absent", "2026").date, "2026-06-02");
+});
+
+test("a failed local write must not report a successful release", t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: () => '{"test":{"2026":{"date":"2026-06-01"}}}',
+    setItem: () => { throw new Error("storage full"); },
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  });
+  assert.throws(() => clearRh("test", "2026", "2026-06-01"));
 });

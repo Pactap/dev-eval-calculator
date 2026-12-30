@@ -9,10 +9,8 @@ import { formatDate } from "../utils.js";
  * Mirrors the PDF report's section.
  */
 export function AvailabilityPanel({ quarterStart, quarterEnd, holidays, holidayNames, restrictedHolidayPool, sprints, totalWorkingDays, dailyCapacity, hasDevId }) {
-  const a = summarizeAvailability({ quarterStart, quarterEnd, holidays, holidayNames, restrictedHolidayPool, sprints });
-  const rh = a.restrictedHolidays[0]; // at most one per calendar year
-
   if (!quarterStart || !quarterEnd) return null;
+  const a = summarizeAvailability({ quarterStart, quarterEnd, holidays, holidayNames, restrictedHolidayPool, sprints });
   if (a.companyHolidays.length === 0 && a.restrictedHolidays.length === 0) return null;
 
   const dilutedHrs = a.dilutedDays * (Number(dailyCapacity) || 0);
@@ -20,7 +18,7 @@ export function AvailabilityPanel({ quarterStart, quarterEnd, holidays, holidayN
   const tiles = [
     { label: "Productive days", value: `${totalWorkingDays}`, sub: "after weekends & holidays" },
     { label: "Company holidays", value: `${a.impactingHolidays}`, sub: a.weekendHolidays ? `+${a.weekendHolidays} on weekend (no impact)` : "in this period" },
-    { label: "Restricted holiday", value: rh ? "1 / 1" : "0 / 1", sub: rh ? rh.label || formatDate(rh.date) : "none availed" },
+    { label: "Restricted holidays", value: a.restrictedHolidays.length, sub: "taken in this period" },
     { label: "Time diluted", value: `${a.dilutedDays}d`, sub: `~${dilutedHrs.toFixed(0)} hrs off the pool` },
   ];
 
@@ -63,14 +61,16 @@ export function AvailabilityPanel({ quarterStart, quarterEnd, holidays, holidayN
         </div>
 
         <div className="availability__block">
-          <div className="availability__label">Restricted holiday availed <span className="availability__sub-note">(1 / calendar year)</span></div>
-          {rh ? (
+          <div className="availability__label">Restricted holidays taken <span className="availability__sub-note">(1 / calendar year)</span></div>
+          {a.restrictedHolidays.length ? (
             <div className="availability__chips">
-              <span className="avail-chip avail-chip--accent">
-                <span className="avail-chip__name">{rh.label || "Restricted holiday"}</span>
-                <span className="avail-chip__date">{formatDate(rh.date)}</span>
-                {rh.sprintName && <span className="avail-chip__tag">{rh.sprintName}</span>}
-              </span>
+              {a.restrictedHolidays.map(rh => (
+                <span key={rh.date} className="avail-chip avail-chip--accent">
+                  <span className="avail-chip__name">{rh.label || "Restricted holiday"}</span>
+                  <span className="avail-chip__date">{formatDate(rh.date)}</span>
+                  {rh.sprintName && <span className="avail-chip__tag">{rh.sprintName}</span>}
+                </span>
+              ))}
             </div>
           ) : (
             <div className="availability__none">None availed{hasDevId ? "" : " · add an Employee ID to track across quarters"}</div>

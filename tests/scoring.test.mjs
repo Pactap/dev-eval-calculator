@@ -84,8 +84,8 @@ test("countWorkingDaysInWindow clips a sprint to the quarter overlap", () => {
 /* ---------------- getBand ---------------- */
 
 test("getBand returns the configured threshold band", () => {
-  assert.equal(getBand(95, CFG.plannedHoursBands).label, "90-100");
-  assert.equal(getBand(70, CFG.plannedHoursBands).label, "70-80");
+  assert.equal(getBand(95, CFG.plannedHoursBands).label, "91-100");
+  assert.equal(getBand(75, CFG.plannedHoursBands).label, "71-80");
   assert.equal(getBand(29.9, CFG.plannedHoursBands).label, "Below 30");
 });
 
@@ -112,7 +112,7 @@ test("computeSprintResult uses ticket ratio for efficiency and new weights", () 
   assert.equal(r.wd, 10);
   assert.equal(r.bp, 15);
   assert.equal(r.ah, 70);
-  assert.equal(r.phB.label, "90-100");       // (62+8)/70 = 100%
+  assert.equal(r.phB.label, "91-100");       // (62+8)/70 = 100%
   assert.equal(r.cqO.label, "Good");
   assert.equal(round(r.effPct), 90);          // 9/10
   assert.equal(r.effB.label, "81-90%");
@@ -186,7 +186,7 @@ test("computeSprintResult: issue persistence is reopened / closed (this sprint)"
 
   assert.equal(r.zeroClosed, false);
   assert.equal(round(r.ipPct), 10);          // 1 reopened / 10 closed (not / doneTickets=3)
-  assert.equal(r.ipB.label, "10-20%");       // 10% is the lower bound of 10-20 (inclusive)
+  assert.equal(r.ipB.label, "0-10%");        // exactly 10% is an edge -> the lower band
 });
 
 /* ---------------- cross-quarter split ---------------- */

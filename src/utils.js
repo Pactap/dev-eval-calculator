@@ -1,10 +1,26 @@
 /**
- * Find the matching reward band for a given value.
+ * Find the matching reward band for a given value. A band covers (min, max]: a
+ * value exactly on an edge shared by two bands belongs to the LOWER band, so 100%
+ * efficiency is "91-100%", not "100%+". The lowest band has no band beneath it, so
+ * it also keeps its own bottom edge (0% must not fall through to the fallback).
+ * Exception: a band flagged `exclusiveMax` ("Below 30") stops short of its max, so
+ * that edge belongs to the band above it (exactly 30% is "30-40").
+ * The value is snapped to 6 decimals first: 2.4 of 6 hrs is exactly 40% but
+ * computes to 40.00000000000001, which would otherwise jump an edge.
  */
 export function getBand(value, bands) {
   if (!bands || bands.length === 0) return { label: "—", min: 0, max: 0, multiplier: 0 };
+  const v = Math.round(value * 1e6) / 1e6;
+  let floor = Infinity;
+  let exclusiveEdge = false;
   for (const band of bands) {
-    if (value >= band.min && value < band.max) return band;
+    floor = Math.min(floor, band.min);
+    if (band.exclusiveMax && v === band.max) exclusiveEdge = true;
+  }
+  for (const band of bands) {
+    const fromMin = v > band.min || (v === band.min && (band.min === floor || exclusiveEdge));
+    const toMax = band.exclusiveMax ? v < band.max : v <= band.max;
+    if (fromMin && toMax) return band;
   }
   return bands[bands.length - 1];
 }
@@ -29,6 +45,13 @@ export function parseLocalDate(str) {
   const [y, m, d] = str.split("-").map(Number);
   if (!y || !m || !d) return null;
   return new Date(y, m - 1, d);
+}
+
+// Date constructors roll impossible dates into the following month.
+export function isISODate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = parseLocalDate(value);
+  return date !== null && toISO(date) === value;
 }
 
 /**

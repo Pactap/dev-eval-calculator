@@ -101,8 +101,9 @@ export function generateQuarterlyReportPDF(data) {
 
   /* ---------- section: evaluation parameters ---------- */
   y = sectionTitle(doc, "Evaluation Parameters", y);
-  const holidayText = holidays.length
-    ? `${holidays.length} (${[...holidays].sort().map(fmtDate).join(", ")})`
+  const avail = summarizeAvailability({ quarterStart, quarterEnd, holidays, holidayNames, restrictedHolidayPool, sprints });
+  const holidayText = avail.companyHolidays.length
+    ? `${avail.companyHolidays.length} (${avail.companyHolidays.map(h => fmtDate(h.date)).join(", ")})`
     : "None";
   const params = [
     ["Quarter start", fmtDate(quarterStart), "Base score", `${quarterBase}`],
@@ -115,7 +116,6 @@ export function generateQuarterlyReportPDF(data) {
   y = doc.lastAutoTable.finalY + 26;
 
   /* ---------- section: availability & time off ---------- */
-  const avail = summarizeAvailability({ quarterStart, quarterEnd, holidays, holidayNames, restrictedHolidayPool, sprints });
   if (avail.companyHolidays.length || avail.restrictedHolidays.length) {
     y = ensureSpace(doc, y, 150);
     y = sectionTitle(doc, "Holidays & Availability", y);
@@ -130,7 +130,7 @@ export function generateQuarterlyReportPDF(data) {
 
     keyValueTable(doc, y, contentW, [
       ["Company holidays", holidayLine, "On weekend (no impact)", `${avail.weekendHolidays}`],
-      ["Restricted holiday", rhLine, "Annual entitlement", "1 / calendar year"],
+      ["Restricted holidays", rhLine, "Annual entitlement", "1 / calendar year"],
       ["Productive days lost", `${avail.dilutedDays} (~${dilutedHrs.toFixed(0)} hrs)`, "Basis", "Pro-rata to productive days"],
     ]);
     y = doc.lastAutoTable.finalY + 10;
@@ -284,7 +284,7 @@ export function generateQuarterlyReportPDF(data) {
         ["Planned Hours", n2(r.phA), `${pct(r.phPct)} -> ${r.phB.label}`, mult(r.phM), n2(r.phAch)],
         ["Code Quality", n2(r.cqA), r.cqO.label, mult(r.cqM), n2(r.cqAch)],
         ["Efficiency", n2(r.effA), r.noAssigned ? "no tickets" : `${pct(r.effPct)} -> ${r.effB.label}`, mult(r.effM), n2(r.effAch)],
-        ["Issue Persistence", n2(r.ipA), r.zeroClosed ? "zero closed -> worst" : `${pct(r.ipPct)} -> ${r.ipB.label}`, mult(r.ipM), n2(r.ipAch)],
+        ["Issue Persistence", n2(r.ipA), `${r.zeroClosed ? "zero closed" : pct(r.ipPct)} -> ${r.ipB.label}`, mult(r.ipM), n2(r.ipAch)],
       ]),
       foot: [["Sprint total", "", "", "", n2(r.total)]],
       ...tableTheme(),

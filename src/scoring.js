@@ -34,7 +34,8 @@ export function computeSprintResult(sprint, dailyRate, dailyCapacity, config) {
   const NEUTRAL = { label: "—", multiplier: 0 };
   const NO_TICKETS = { label: "no tickets", multiplier: 0 }; // zero assigned tickets earns no efficiency credit
   const phB = getBand(Math.min(phPct, 100), plannedHoursBands);
-  const cqO = codeQualityOptions.find(o => o.label === sprint.codeQuality) || codeQualityOptions[Math.min(1, codeQualityOptions.length - 1)] || NEUTRAL;
+  const grade = codeQualityOptions.find(o => o.label === sprint.codeQuality);
+  const cqO = grade || { label: "Select grade", multiplier: 0 };
   const effB = noAssigned ? NO_TICKETS : getBand(effPct, efficiencyBands);
   const ipB = (zeroClosed ? issuePersistBands[issuePersistBands.length - 1] : getBand(ipPct, issuePersistBands)) || NEUTRAL;
 
@@ -54,6 +55,7 @@ export function computeSprintResult(sprint, dailyRate, dailyCapacity, config) {
     wd: wdInQuarter, wdTotal, wdInQuarter, leaks,
     bp, ah, phPct, effPct, ipPct, zeroClosed, noAssigned, noActivity,
     comp, collab, reop, assigned, closed,
+    missingGrade: !grade,
     phB, cqO, effB, ipB, phM, cqM, effM, ipM,
     phA, cqA, effA, ipA, phAch, cqAch, effAch, ipAch,
     total, name: sprint.name,

@@ -28,21 +28,19 @@ function DefRow({ term, children }) {
 export function Framework() {
   // Documentation reflects the live scoring config, so weights/grades/bands
   // stay accurate when they are changed in the Settings panel.
-  const { config } = useConfig();
+  const { config, configApiEnabled } = useConfig();
   const w = config.weights;
   const wpct = (x) => `${Math.round((Number(x) || 0) * 100)}%`;
   const weightSum = Math.round(["ph", "cq", "eff", "ip"].reduce((s, k) => s + (Number(w[k]) || 0), 0) * 100);
   const grades = (config.codeQualityOptions || []).map(o => o.label);
   const gradeRange = grades.length > 1 ? `${grades[0]} → ${grades[grades.length - 1]}` : (grades[0] || "the configured grades");
-  const topBand = (config.plannedHoursBands || [])[0];
-
   const WORKFLOW = [
-    ["Set the evaluation period", "Enter a start date — the end date is auto-suggested one quarter later. Both stay editable until the period is locked."],
-    ["Configure capacity & holidays", "Set the base score and daily capacity (hrs/day). In the Holiday calendar, admins declare company holidays and the restricted-holiday pool per year (2025–2050); weekend-dated holidays are recorded but flagged as no-impact."],
-    ["Lock the period", "Locking scaffolds the quarter into 14-day draft sprints. Drafts are fully editable and removable before you commit each one."],
-    ["Record each sprint", "Enter Completed & Collaboration hours, the code-quality grade, Tickets Marked Closed / Assigned, and Tickets Reopened. If the developer availed a restricted holiday, pick it from the admin's pool (one per calendar year)."],
-    ["Lock each sprint", "Locking a sprint freezes its score as an immutable snapshot, immune to later configuration or holiday changes."],
-    ["Review & export", "Track the quarterly rollup and score composition, then export a formatted PDF report with optional developer details."],
+    ["Set the evaluation period", "Choose a financial quarter and enter the start date. The suggested end is 84 days later. Edit either date before locking. The dates determine scoring, and the quarter label identifies the report."],
+    ["Check capacity and time off", "The defaults are 90 points and 6 hours per productive day. Check the company calendar and optional holiday pool under Admin."],
+    ["Lock the period", "If the sprint list is untouched, locking creates drafts every 14 days. You can edit or remove each draft. Unlocking the period keeps your entries."],
+    ["Record the developer and work", "Enter Employee ID before recording time off. For each sprint enter hours, a grade and ticket counts. Tickets Marked Closed is shared by Efficiency and Issue Persistence."],
+    ["Lock each reviewed sprint", "Locking freezes the days and score at the current settings. Unlocking recalculates them under the active rules."],
+    ["Review and export", "Use Analytics to review trends. PDF export needs an Employee ID, a productive evaluation period and at least one sprint with productive days. Name and joining date are optional. Export before reloading."],
   ];
 
   // Worked examples are computed against the *live* config so the multipliers and
@@ -76,7 +74,7 @@ export function Framework() {
       n: "Efficiency", w: wpct(w.eff),
       formula: "Tickets Marked Closed (by Developer) ÷ Tickets Assigned, in this Sprint × 100. Zero assigned earns no credit.",
       d: "Delivery of assigned work in the Sprint.",
-      ex: `16 Marked Closed of 20 Assigned → 80%. The band covering 80% gives ${mx(effMult)}; achieved = ${B} × ${wpct(w.eff)} × ${mx(effMult)} = ${ach(w.eff, effMult)} pts.`,
+      ex: `40 Marked Closed of 50 Assigned → 80%. The band covering 80% gives ${mx(effMult)}; achieved = ${B} × ${wpct(w.eff)} × ${mx(effMult)} = ${ach(w.eff, effMult)} pts.`,
     },
     {
       n: "Issue Persistence", w: wpct(w.ip),
@@ -90,11 +88,10 @@ export function Framework() {
     <div className="framework">
       <DocSection eyebrow="Framework" title="What This Is">
         <p className="doc-p">
-          The Performance Evaluation Centre is a client-side tool that turns a developer's
-          sprint activity into a transparent, pro-rata quarterly score. All scoring runs in the
-          browser; the shared evaluation parameters, holiday calendar and restricted-holiday quota
-          sync through a Cloudflare Worker so they stay consistent across the team. Every rule below
-          is configurable and auditable so the outcome is explainable, not a black box.
+          Scoring runs in your browser. <strong>Reloading clears the evaluation, including locked sprints.</strong>{" "}
+          {configApiEnabled
+            ? "Rules and calendar entries are public. Keep employee details out of these fields. The Worker checks your Admin passkey before showing developer usage or saving changes."
+            : "Rules, calendars and restricted holiday usage stay in this browser. Set a local passphrase the first time you unlock Admin. Anyone with access to this browser profile can read its stored data."}
         </p>
       </DocSection>
 
@@ -115,7 +112,7 @@ export function Framework() {
       <DocSection eyebrow="The model" title="Definitions">
         <DefRow term="Pro-rata base">
           A quarter is worth a base score (default 90 points). The daily rate = base ÷ productive
-          days in the quarter. Each sprint earns base points = daily rate × its productive days,
+          days in the quarter. Each sprint earns base points = daily rate × its in-quarter productive days,
           so weight follows the days actually worked.
         </DefRow>
         <DefRow term="Productive days">
@@ -123,14 +120,11 @@ export function Framework() {
           (capacity × days) and the pro-rata base.
         </DefRow>
         <DefRow term="Restricted holidays &amp; availability">
-          Admins declare a list of restricted (optional) holidays per year. A developer may avail
-          one per calendar year, chosen per sprint from that list and tracked so a second cannot be
-          claimed — enforced server-side across machines when the shared backend is configured,
-          otherwise per browser. When availed it is excluded from that sprint's productive days, exactly like a
-          company holiday: because scoring is pro-rata, the target shrinks with the day away, so the
-          restricted holiday dilutes the point pool proportionally and is never counted as
-          underperformance. Holidays that land on a weekend are recorded but have no additional
-          impact.
+          Select one declared working day per developer per calendar year. A period spanning two
+          years can show both dates in Availability. The day reduces sprint hours and base points
+          while the quarter rate stays the same. Weekends and company holidays cannot be claimed.
+          Clear the holiday first if a date edit would exclude it. Removing the sprint releases
+          its claim. If saving fails, check Developer usage in Admin before retrying.
         </DefRow>
         <DefRow term="Four parameters">
           <div className="doc-params">
@@ -139,7 +133,7 @@ export function Framework() {
                 <div className="doc-param__head"><span>{p.n}</span><span className="doc-param__w">{p.w}</span></div>
                 <div className="doc-param__desc">{p.d}</div>
                 <div className="doc-param__formula mono">{p.formula}</div>
-                <div className="doc-param__example"><strong>Example:</strong> {p.ex}</div>
+                <div className="doc-param__example"><strong>Example</strong> {p.ex}</div>
               </div>
             ))}
           </div>
@@ -148,9 +142,25 @@ export function Framework() {
           configuration, so they track any change to the weights, bands, or grades.
         </DefRow>
         <DefRow term="Reward bands">
-          Performance percentages map to multipliers via configurable bands
-          {topBand ? ` (e.g. Planned Hours ${topBand.label}% → ${Number(topBand.multiplier).toFixed(2)}×)` : ""}.
-          Bands are inclusive of their lower bound and exclusive of their upper.
+          Percentages are rounded to six decimal places for matching. An exact shared edge
+          belongs to the lower band. The lowest band includes its minimum. A checked
+          <strong> Below max </strong> gives its upper edge to the next band instead.
+          With default settings, 30% of hours and 70% efficiency start the next band.
+          Efficiency of 90.5% and 100% both earn 1.10×. Only values above 100% earn 1.30×.
+          Issue Persistence of exactly 40% earns 0.30× before weighting.
+        </DefRow>
+        <DefRow term="Current multipliers">
+          {[
+            ["Planned Hours", config.plannedHoursBands],
+            ["Code Quality", config.codeQualityOptions],
+            ["Efficiency", config.efficiencyBands],
+            ["Issue Persistence", config.issuePersistBands],
+          ].map(([title, rows]) => (
+            <p key={title}>
+              <strong>{title}</strong><br />
+              {rows.map(row => `${row.label} (${mx(row.multiplier)})`).join(" · ")}
+            </p>
+          ))}
         </DefRow>
         <DefRow term="Cross-quarter sprints">
           A sprint that spans the quarter boundary uses its full length for hours and percentages,
@@ -165,10 +175,11 @@ export function Framework() {
 
       <DocSection eyebrow="Guardrails" title="Constraints">
         <ul className="doc-list">
-          <li>Parameter weights should sum to 100% (currently {weightSum}%); the Settings panel flags any deviation.</li>
+          <li>Parameter weights should sum to 100% (currently {weightSum}%). Admin flags any deviation.</li>
           <li>A sprint with no hours and no tickets scores zero — the default grade never awards free points.</li>
           <li>Zero assigned tickets earns no efficiency credit (0×), distinct from closing 0 of N assigned.</li>
-          <li>Locked sprints are immutable snapshots and are unaffected by later config, holiday or rate changes.</li>
+          <li>If the selected grade is renamed or removed, an open sprint earns zero Code Quality points. Select a grade to enable sprint locking and PDF export.</li>
+          <li>Correct reversed sprint dates before locking or exporting. Locked scores remain frozen until you unlock the sprint.</li>
           <li>Restricted holidays come only from the admin-declared pool; at most one per developer per calendar year — enforced within the evaluation and remembered across quarters by Employee ID.</li>
           <li>Remaining quarter allocation is clamped at zero — it never reads negative.</li>
           <li>A band or grade group can never be fully emptied; the last entry cannot be removed.</li>
@@ -176,26 +187,13 @@ export function Framework() {
         </ul>
       </DocSection>
 
-      <DocSection eyebrow="What makes it flexible" title="Enablers">
+      <DocSection eyebrow="Admin" title="Rules and calendar data">
         <ul className="doc-list">
-          <li><strong>Configurable scoring</strong> — weights, bands and grades are editable in-app and persist locally; export/import as JSON.</li>
-          <li><strong>Holiday calendar</strong> — a per-year manager (2025–2050) for named company holidays and the restricted-holiday pool; weekend-dated holidays are recorded without double-counting.</li>
-          <li><strong>Restricted holidays</strong> — availed per sprint from the admin pool, quota-tracked per developer per year, with a constructive availability summary in-app and in the PDF.</li>
-          <li><strong>Draft sprints</strong> — the quarter auto-scaffolds into 14-day drafts you can edit or omit before locking.</li>
-          <li><strong>Report metadata</strong> — optional developer name, employee ID, quarter and date-of-joining feed a systematic PDF.</li>
-          <li><strong>Theming</strong> — light / system / dark, persisted per user.</li>
+          <li>Open View rules to inspect scoring. Unlock to edit weights, band bounds, labels, multipliers and grades. A blank upper bound leaves a band open-ended.</li>
+          <li>Import JSON under Evaluation Parameters reads a scoring configuration. Company holidays in this file must be YYYY-MM-DD strings. Use Bulk data for named holidays, the restricted pool and developer usage.</li>
+          <li>Older configurations upgrade matching default labels and ranges once. Custom multipliers and renamed or re-ranged rows are preserved. Efficiency rows stay together if migrating only some would split a shared edge. Check the thresholds after importing custom rules.</li>
+          <li>Developer usage contains identifying information. Keep exports private and lock editing when finished.</li>
         </ul>
-      </DocSection>
-
-      <DocSection eyebrow="Why it's built this way" title="Thought Process">
-        <p className="doc-p">
-          The framework favours <strong>transparency over convenience</strong>: pro-rata weighting
-          keeps short and long sprints comparable; separating whole-sprint metrics from in-quarter
-          base points keeps percentages honest when work spans a boundary; and forcing empty sprints
-          to zero prevents inflated scores from unrecorded work. Configuration lives in the open so a
-          team can tune the model to its context, while locked snapshots preserve historical integrity
-          once an evaluation is committed.
-        </p>
       </DocSection>
 
       <DocSection eyebrow="Transparency" title="Version History">

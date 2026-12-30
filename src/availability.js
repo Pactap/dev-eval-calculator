@@ -34,7 +34,7 @@ export function summarizeAvailability({ quarterStart, quarterEnd, holidays = [],
   };
 
   const restrictedHolidays = sprints
-    .filter((s) => s && s.restrictedHoliday)
+    .filter((s) => s?.restrictedHoliday && inWindow(s.restrictedHoliday))
     .map((s) => ({
       date: s.restrictedHoliday,
       label: poolLabel(s.restrictedHoliday),

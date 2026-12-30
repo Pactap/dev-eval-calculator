@@ -1,0 +1,39 @@
+# Evaluation regression checks
+
+Run from the repository root with Node 24.8+ or 22.22.3+ on the Node 22 line and dependencies installed via `npm ci`.
+
+| Command | Coverage |
+| --- | --- |
+| `npm test` | Scoring, dates, configuration, holiday data and analytics |
+| `node --test worker/*.test.mjs` | Worker routes, one-time KV migration, serialized updates and storage failures |
+| `npm run test:e2e` | Chromium, local storage and the Worker with isolated in-memory storage per test |
+| `npm audit` and `npm audit --omit=dev` | Known dependency advisories for the full tree and production dependencies |
+| `npm run build` | Compile production assets without opening them |
+
+The first browser run may download Chromium. The runner starts Vite on a free loopback port with environment files disabled and points shared cases at the local Worker. A synthetic fixture passkey exercises the same unlock path as the app. Vite leaves the authentication code unchanged. No model or real credentials are needed. Inspect failed steps in `.e2e/results/*/trace.md`. Do not use production preview for these tests.
+
+## Shared-mode checks
+
+Use synthetic records. Verify that an incorrect shared passkey leaves Admin locked and that unlocking with the fixture passkey reads usage without uploading local settings or records. Test local passphrase setup separately. Reject usage exports and unexpected nested fields at both public configuration entry points.
+
+For concurrent edits, fetch the same document twice, save one change and verify that replacing it with the earlier ETag fails. Check that missing `If-Match` headers, disallowed browser origins, oversized requests and rate-limited requests cannot change stored data. See [Security](../SECURITY.md) and the [Worker rollout guide](../worker/README.md).
+
+## Issues reproduced during 4.10.0 testing
+
+| Scenario | Before the fix | Regression check |
+| --- | --- | --- |
+| Remove Sprint 1, then add a sprint | Two rows named Sprint 2 | New name is Sprint 3 |
+| Reverse sprint dates | Zero days without an explanation | Warning and disabled lock |
+| Locate date and numeric controls by label | Visible text was detached from inputs | Enter a one-day period and fractional hours by label |
+| Remove a selected grade | Good earned 1.30× without a selection | Zero grade points and blocked lock and export until selection |
+| Load numeric strings and a custom final Issue Persistence band | 30% fell below its threshold and zero closures showed the default label | Normalize on load and display the configured band |
+| Read saved custom bands | A matching label or range alone triggered migration | Require the original label and bounds together |
+| Import calendar objects into Settings or use a string checkbox value | Invalid configuration accepted | Reject invalid dates, objects and non-boolean flags before adoption |
+| Remove a sprint with a holiday | Annual quota remained used | Release under the recorded identity, retain the sprint on failure |
+| Edit dates around a holiday | An excluded date could remain charged | Require clearing it before moving the boundary |
+| Simulate HTTP 503 on release or move | The UI reported success or lost the previous claim | Retain the record and show an error |
+| Simulate a failed ledger read | A write could replace all existing records | Respond with 503 and skip the write |
+| Review a period spanning New Year | Only the first restricted holiday appeared | Show both years in Availability |
+| Download a report with a later year's calendar configured | The first page listed unrelated dates | Inspect the compressed PDF page for in-period and out-of-period dates |
+
+The suite also checks 30% and 40% Planned Hours, 70% and 100% Efficiency, 10% Issue Persistence, the resulting score, Analytics and Framework. The in-memory tests do not exercise Cloudflare's production runtime, bindings or deployment settings.

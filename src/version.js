@@ -1,9 +1,26 @@
 // Single source of truth for the app version and its history.
 // Bump APP_VERSION and prepend a CHANGELOG entry on every release
 // (semantic versioning: MAJOR.MINOR.PATCH).
-export const APP_VERSION = "4.9.3";
+export const APP_VERSION = "4.10.0";
 
 export const CHANGELOG = [
+  {
+    version: "4.10.0",
+    date: "2026-12-30",
+    title: "How exact band edges and missing grades affect scores",
+    type: "minor",
+    changes: [
+      "Shared Admin access is verified by the Worker. Local Admin uses a passphrase you set in this browser. Settings reject developer usage files and stale shared saves require a refresh.",
+      "Reward bands now exclude their lower edge and include their upper (was the reverse): a value exactly on an edge takes the lower band. Efficiency 100% scores 1.10× (was \"100%+\" at 1.30×); Planned Hours 90% scores 1.50×; Issue Persistence 10% scores 1.50× and 40% scores 0.30×. The lowest band keeps its own bottom edge (0%).",
+      "\"Below N\" bands stop short of N: Planned Hours \"Below 30\" and Efficiency \"Below 70%\" (was \"70% and Below\") exclude their top number, so exactly 30% stays in \"30-40\" and exactly 70% scores in \"70-80%\". Editable as \"Below max\" in the admin band editor.",
+      "Band labels now name only the values each band includes: Planned Hours \"91-100\", \"81-90\" … \"41-50\", \"30-40\", \"Below 30\"; Efficiency \"100%+\", \"91-100%\", \"81-90%\", \"70-80%\", \"Below 70%\"; Issue Persistence \"0-10%\", \"11-20%\", \"21-30%\", \"31-40%\", \"40%+\". The open-ended \"100%+\" and \"40%+\" start strictly above their number.",
+      "Default Efficiency ranges re-stated for the new rule, so a fractional value such as 90.5% now falls in \"91-100%\" (was \"81-90%\"). Saved configurations are upgraded once on load; anything an admin customised is left as authored.",
+      "Scoring rounds percentage inputs to six decimal places before matching. Imports check calendar dates and normalize numeric strings.",
+      "An unavailable grade earns zero Code Quality points until selected again. Missing grades and reversed sprint dates block sprint locking and export.",
+      "Removing a sprint releases its restricted holiday. Date changes keep claims in range, and failed shared saves leave the current selection intact.",
+      "Availability shows both years of a cross-year period. The PDF holiday count covers only the evaluation period. Sprint fields now have accessible labels.",
+    ],
+  },
   {
     version: "4.9.3",
     date: "2026-07-16",

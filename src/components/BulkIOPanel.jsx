@@ -55,11 +55,7 @@ function IoRow({ title, desc, count, unlocked, onExport, onSample, onImport, set
   );
 }
 
-/**
- * Bulk JSON import/export for the admin-managed calendar data. Downloading is
- * open; uploading (which replaces the data) is passkey-gated like every other
- * admin write. Uploads replace the whole dataset with the file's contents.
- */
+// Calendar downloads are public. Usage exports and all replacements require Admin access.
 export function BulkIOPanel() {
   const { config, updateKey, unlocked, rhLedger, replaceRhLedger } = useConfig();
   const holidays = config.holidays || [];

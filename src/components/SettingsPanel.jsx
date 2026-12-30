@@ -56,14 +56,24 @@ function ListEditor({ title, addLabel, items, columns, newItem, onChange }) {
               <tr key={i}>
                 {columns.map(c => (
                   <td key={c.key}>
-                    <input
-                      className="input"
-                      type={c.type || "text"}
-                      step={c.type === "number" ? "0.01" : undefined}
-                      placeholder={c.placeholder}
-                      value={c.format ? c.format(it[c.key]) : it[c.key]}
-                      onChange={e => patch(i, c.key, c.parse ? c.parse(e.target.value) : e.target.value)}
-                    />
+                    {c.type === "checkbox" ? (
+                      <input
+                        type="checkbox"
+                        aria-label={`${title} row ${i + 1} ${c.ariaLabel}`}
+                        checked={Boolean(it[c.key])}
+                        onChange={e => patch(i, c.key, e.target.checked)}
+                      />
+                    ) : (
+                      <input
+                        className="input"
+                        aria-label={`${title} row ${i + 1} ${c.key}`}
+                        type={c.type || "text"}
+                        step={c.type === "number" ? "0.01" : undefined}
+                        placeholder={c.placeholder}
+                        value={c.format ? c.format(it[c.key]) : it[c.key]}
+                        onChange={e => patch(i, c.key, c.parse ? c.parse(e.target.value) : e.target.value)}
+                      />
+                    )}
                   </td>
                 ))}
                 <td className="settings-panel__order-cell">
@@ -143,7 +153,8 @@ const SYNC_LABELS = {
   idle: "Auto-saves to server",
   saving: "Saving…",
   saved: "Saved to server",
-  error: "Offline — will retry",
+  error: "Not synced — check the connection and reload after exporting edits",
+  conflict: "Shared settings changed — export edits before reloading",
 };
 function SyncIndicator({ state }) {
   return (
@@ -159,8 +170,8 @@ function SyncIndicator({ state }) {
 const FORMULA_GROUPS = [
   { caption: "Point allocation", rows: [
     ["Daily rate", "base score ÷ productive days in quarter"],
-    ["Sprint base points", "daily rate × sprint productive days"],
-    ["Allotted hours", "daily capacity × sprint productive days"],
+    ["Sprint base points", "daily rate × in-quarter productive sprint days"],
+    ["Allotted hours", "daily capacity × full sprint productive days"],
   ] },
   { caption: "Score", rows: [
     ["Achieved (per parameter)", "sprint base points × weight × band multiplier"],
@@ -283,7 +294,7 @@ export function SettingsPanel() {
 
           {unlocked && configApiEnabled && (
             <p className="settings-panel__desc" style={{ margin: 0 }}>
-              Edits save to the shared server automatically, verified against the passkey. Everyone sees them on next load.
+              Edits save automatically and are public. Keep employee details out of settings.
             </p>
           )}
           {importErr && <div className="settings-panel__error">{importErr}</div>}
@@ -331,8 +342,9 @@ export function SettingsPanel() {
                   newItem={() => ({ label: "New band", min: 0, max: 0, multiplier: 1.0 })}
                   columns={[
                     { key: "label", head: "Label" },
-                    { key: "min", head: "Min %", type: "number", parse: num },
-                    { key: "max", head: <>Max % <span className="settings-panel__hint">(blank = ∞)</span></>, type: "number", parse: parseMax, format: fmtMax, placeholder: "∞" },
+                    { key: "min", head: <>Min % <span className="settings-panel__hint">(above)</span></>, type: "number", parse: num },
+                    { key: "max", head: <>Max % <span className="settings-panel__hint">(up to; blank = ∞)</span></>, type: "number", parse: parseMax, format: fmtMax, placeholder: "∞" },
+                    { key: "exclusiveMax", head: <>Below max <span className="settings-panel__hint">(Max goes to the band above)</span></>, type: "checkbox", ariaLabel: "Band stops below its Max" },
                     { key: "multiplier", head: "Multiplier", type: "number", parse: num },
                   ]}
                 />

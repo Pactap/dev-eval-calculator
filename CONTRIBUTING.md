@@ -1,50 +1,28 @@
 # Contributing
 
-Thank you for improving Developer Sprint Evaluation Calculator. This project is small on purpose: keep changes focused, explain business-rule changes clearly, and protect the scoring engine with tests.
+Use Node.js 24.8+ or 22.22.3+ on the Node 22 line. Run `npm ci` and `npm run dev` for development. Leave `VITE_CONFIG_API` unset to use browser-local storage. The production environment points to a live Worker with employee data. Use synthetic data for all tests.
 
-## Local Setup
+## Before opening a pull request
 
-```bash
-npm install
-npm run dev
-```
-
-## Before You Open A PR
-
-Run:
-
-```bash
+```sh
 npm run check
+node --test worker/*.test.mjs
+npm run test:e2e
 ```
 
-This runs scoring tests and a production build.
+The first command runs app unit tests and builds static assets. The other two run Worker route and storage tests, then Chromium tests. None publishes a release. See the [Git workflow](docs/GIT_WORKFLOW.md) for review expectations.
 
-## Development Guidelines
+The browser runner launches Vite on loopback with a synthetic fixture passkey. [tests/serve.mjs](tests/serve.mjs) disables environment files and runs the Worker against isolated in-memory storage. The first run may download Chromium. No live passkey, model, or manually started server is required.
 
-- Keep scoring logic in `src/scoring.js`.
-- Keep scoring configuration in `src/constants.js`.
-- Add or update tests when scoring behavior changes.
-- Keep components focused on rendering and interaction.
-- Keep visual changes in `src/App.css` unless a component needs markup changes.
-- Document business-rule changes in `docs/SCORING.md`.
+Keep the shared `ADMIN_PASSKEY` secret and its digest out of the frontend. Use a separate local passphrase for browser-only development. See [Security](SECURITY.md) for data handling and [Worker setup](worker/README.md) for shared rollout.
 
-## Adding A New Scoring Parameter
+For a focused run, use `npx e2e run tests/workspace.e2e.ts` or `npx e2e run tests/holidays.e2e.ts`. Inspect the failure trace under `.e2e/results/` and the server log at `.e2e/logs/app.log`. Keep these generated files local. Prefer accessible names and retrying assertions over sleeps.
 
-1. Add the band or option constants in `src/constants.js`.
-2. Update `WEIGHTS` so all weights sum to `1.0`.
-3. Add default sprint fields in `createSprint()`.
-4. Update `computeSprintResult()` in `src/scoring.js`.
-5. Add input/display UI in `SprintCard.jsx`.
-6. Add a row to `ScoreTable.jsx`.
-7. Update the docs in `docs/SCORING.md`.
-8. Add tests in `tests/scoring.test.mjs`.
+## Changing scoring behavior
 
-## Documentation Standard
-
-Docs should answer three questions:
-
-1. What does this do?
-2. Why does it behave this way?
-3. Where should future maintainers change it?
-
-Avoid documenting implementation details that are likely to drift unless they matter to future maintenance.
+- Reproduce the issue with a test. Keep calculations in [scoring.js](src/scoring.js), date and band helpers in [utils.js](src/utils.js) and defaults in [constants.js](src/constants.js).
+- For a new parameter, update `DEFAULT_CONFIG.weights` so weights total 1, add any new fields to `createSprint`, and cover the result in `computeSprintResult`. Check config validation, migration and JSON round trips.
+- Verify the sprint controls, breakdown, quarterly summary, Admin settings, Analytics, PDF and Framework. Keep locked scores stable when the live configuration changes.
+- For a band change, test exact edges, fractional values, zero, open-ended maxima, the **Below max** flag and previous saved configurations. Preserve admin customizations.
+- For a holiday change, cover local and shared storage, stale or rejected writes, shared start dates and periods crossing a calendar year.
+- Update [the scoring reference](docs/SCORING.md), README, in-app Framework and release notes alongside business rule changes. Check that worked examples use the same closed-ticket count for both ticket metrics.

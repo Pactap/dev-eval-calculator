@@ -1,9 +1,7 @@
 // Per-developer, per-calendar-year ledger of restricted (optional) holidays.
 // A developer may take at most ONE restricted holiday per calendar year; this
 // ledger remembers what was claimed so a second one is prevented across separate
-// evaluations/quarters (same browser). It is deliberately client-side and keyed
-// on the Employee ID entered in Report Details — the honest limit of a tool that
-// stores nothing on a server. Falls back to the developer name when no ID is set.
+// evaluations in local mode. Shared mode uses the Worker instead.
 
 const LEDGER_KEY = "rhLedger.v1";
 
@@ -29,9 +27,7 @@ export function loadLedger() {
 }
 
 export function saveLedger(ledger) {
-  try {
-    store().setItem(LEDGER_KEY, JSON.stringify(ledger));
-  } catch { /* quota / private mode — non-fatal, tracking just won't persist */ }
+  store().setItem(LEDGER_KEY, JSON.stringify(ledger));
 }
 
 /**
@@ -81,20 +77,28 @@ export function rhUsage(devKey, year) {
 }
 
 /** Record (or overwrite) the developer's restricted holiday for a year. */
-export function recordRh(devKey, year, entry) {
+export function recordRh(devKey, year, entry, previous) {
   if (!devKey || !year) return;
   const ledger = loadLedger();
-  ledger[devKey] = { ...(ledger[devKey] || {}), [year]: entry };
-  saveLedger(ledger);
+  if (previous) removeEntry(ledger, previous.devKey, previous.year, previous.date, true);
+  if (previous && rhConflicts(ledger[devKey]?.[year], entry.date)) throw new Error("Restricted holiday already used.");
+  const updated = { ...ledger, [devKey]: { ...ledger[devKey], [year]: entry } };
+  saveLedger(updated);
+  return updated;
 }
 
-/** Release the developer's restricted holiday for a year (when it is un-marked). */
-export function clearRh(devKey, year) {
+function removeEntry(ledger, devKey, year, date, moving = false) {
+  const entries = Object.hasOwn(ledger, devKey) && ledger[devKey];
+  if (!moving && !entries?.[year]) return;
+  if (date && entries?.[year]?.date !== date) throw new Error("Holiday record changed. Check Developer usage in Admin.");
+  delete entries[year];
+  if (!Object.keys(entries).length) delete ledger[devKey];
+}
+
+export function clearRh(devKey, year, date) {
   if (!devKey || !year) return;
   const ledger = loadLedger();
-  if (ledger[devKey] && ledger[devKey][year]) {
-    delete ledger[devKey][year];
-    if (Object.keys(ledger[devKey]).length === 0) delete ledger[devKey];
-    saveLedger(ledger);
-  }
+  removeEntry(ledger, devKey, year, date);
+  saveLedger(ledger);
+  return ledger;
 }

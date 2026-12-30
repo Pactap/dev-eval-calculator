@@ -6,12 +6,12 @@ import { normalizeEmpId, canonicalEmpId, rhConflicts } from "../restrictedHolida
 /**
  * Manage each developer's restricted holiday (one per calendar year) directly in
  * the Admin tab. Adds, edits and removals go through the config store's
- * claimRh / releaseRh, which are server-authoritative (Cloudflare Worker + KV)
+ * claimRh / releaseRh, which are server-authoritative (Cloudflare Worker and Durable Object)
  * when a backend is configured, so the ledger stays consistent across machines.
  * This panel only renders when unlocked, so every write is passkey-protected.
  */
 export function DevUsagePanel() {
-  const { config, rhLedger, rhUsage, claimRh, releaseRh } = useConfig();
+  const { config, configApiEnabled, rhLedger, rhUsage, claimRh, releaseRh } = useConfig();
   const pool = [...(config.restrictedHolidayPool || [])].sort((a, b) => a.date.localeCompare(b.date));
 
   const [empId, setEmpId] = useState("");
@@ -55,10 +55,6 @@ export function DevUsagePanel() {
     } finally { setBusy(false); }
   };
 
-  // Edit: move a developer's restricted holiday to another declared date. Moving to
-  // a different year is refused if that year is already taken (no destructive
-  // release), and if the claim fails after releasing we restore the original slot —
-  // so the developer never loses their recorded restricted holiday.
   const change = async (row, newDate) => {
     if (!newDate || newDate === row.date) return;
     const entry = pool.find((e) => e.date === newDate);
@@ -72,21 +68,17 @@ export function DevUsagePanel() {
       }
     }
     setBusy(true);
-    const original = { date: row.date, name: row.name, empId: row.empId };
     try {
-      await releaseRh(row.devKey, row.year);
-      await claimRh(row.devKey, newYear, { date: entry.date, name: entry.label, empId: row.empId });
+      await claimRh(row.devKey, newYear, { date: entry.date, name: entry.label, empId: row.empId }, { devKey: row.devKey, year: row.year, date: row.date });
       setStatus({ type: "ok", msg: `Updated ${row.empId}.` });
     } catch (e) {
-      // Restore the original slot so the edit is all-or-nothing.
-      try { await claimRh(row.devKey, row.year, original); } catch { /* best effort */ }
       setStatus({ type: "err", msg: `Could not update ${row.empId}: ${e.message}` });
     } finally { setBusy(false); }
   };
 
   const remove = async (row) => {
     setBusy(true);
-    try { await releaseRh(row.devKey, row.year); setStatus({ type: "ok", msg: `Cleared ${row.empId} (${row.year}).` }); }
+    try { await releaseRh(row.devKey, row.year, row.date); setStatus({ type: "ok", msg: `Cleared ${row.empId} (${row.year}).` }); }
     catch (e) { setStatus({ type: "err", msg: e.message }); }
     finally { setBusy(false); }
   };
@@ -102,7 +94,7 @@ export function DevUsagePanel() {
       </div>
 
       <p className="dev-usage__desc">
-        One restricted holiday per developer per calendar year. Changes sync to the shared server ledger.
+        One restricted holiday per developer per calendar year. {configApiEnabled ? "Changes sync to the shared server." : "Changes are stored in this browser."}
         {pool.length === 0 && " Declare restricted holidays above before assigning them."}
       </p>
 
@@ -135,7 +127,7 @@ export function DevUsagePanel() {
                   <td className="mono">{r.empId}</td>
                   <td className="mono">{r.year}</td>
                   <td>
-                    <select className="input dev-usage__row-select" value={r.date}
+                    <select className="input dev-usage__row-select" aria-label={`Holiday for ${r.empId} in ${r.year}`} value={r.date}
                       disabled={busy} onChange={(e) => change(r, e.target.value)}>
                       {!pool.some((p) => p.date === r.date) && r.date && (
                         <option value={r.date}>{(r.name || "Holiday")} · {formatDate(r.date)}</option>

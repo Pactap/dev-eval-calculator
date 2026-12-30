@@ -3,11 +3,18 @@
 // uploading / downloading files. Each row carries { date, day, name }; `day` is
 // derived from the date on export and re-derived (not trusted) on import.
 
-import { dayName, parseLocalDate } from "./utils.js";
+import { dayName, isISODate } from "./utils.js";
 import { normalizeEmpId, canonicalEmpId } from "./restrictedHolidays.js";
+import { checkFields } from "./configValidation.js";
 
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const isISO = (d) => typeof d === "string" && ISO.test(d) && !!parseLocalDate(d);
+function calendarRows(json, type, key) {
+  if (Array.isArray(json)) return json;
+  if (!Array.isArray(json?.[key]) || (json.type !== undefined && json.type !== type)) {
+    throw new Error(`Expected a ${type} file with a \`${key}\` array.`);
+  }
+  checkFields(json, ["type", "version", key], type);
+  return json[key];
+}
 
 /* ---------------- Company holidays ---------------- */
 // config.holidays: string[]  +  config.holidayNames: { [date]: name }
@@ -23,13 +30,13 @@ export function exportCompanyHolidays(holidays = [], holidayNames = {}) {
 }
 
 export function importCompanyHolidays(json) {
-  const arr = Array.isArray(json) ? json : (json && json.holidays);
-  if (!Array.isArray(arr)) throw new Error("Expected a company-holidays file with a `holidays` array.");
+  const arr = calendarRows(json, "companyHolidays", "holidays");
   const holidays = [];
   const holidayNames = {};
   arr.forEach((e, i) => {
     const date = typeof e === "string" ? e : (e && e.date);
-    if (!isISO(date)) throw new Error(`Row ${i + 1}: date must be a real "YYYY-MM-DD".`);
+    if (!isISODate(date)) throw new Error(`Row ${i + 1}: date must be a real "YYYY-MM-DD".`);
+    if (typeof e !== "string") checkFields(e, ["date", "day", "name"], `row ${i + 1}`);
     if (!holidays.includes(date)) holidays.push(date);       // dedupe
     const name = e && typeof e.name === "string" ? e.name.trim() : "";
     if (name) holidayNames[date] = name;
@@ -53,13 +60,13 @@ export function exportRestrictedPool(pool = []) {
 }
 
 export function importRestrictedPool(json) {
-  const arr = Array.isArray(json) ? json : (json && (json.restrictedHolidays || json.restrictedHolidayPool));
-  if (!Array.isArray(arr)) throw new Error("Expected a restricted-holiday file with a `restrictedHolidays` array.");
+  const arr = calendarRows(json, "restrictedHolidayPool", json?.restrictedHolidayPool ? "restrictedHolidayPool" : "restrictedHolidays");
   const seen = new Set();
   const pool = [];
   arr.forEach((e, i) => {
     const date = e && e.date;
-    if (!isISO(date)) throw new Error(`Row ${i + 1}: date must be a real "YYYY-MM-DD".`);
+    if (!isISODate(date)) throw new Error(`Row ${i + 1}: date must be a real "YYYY-MM-DD".`);
+    checkFields(e, ["date", "day", "name", "label"], `row ${i + 1}`);
     const label = e && typeof e.name === "string" ? e.name.trim()
       : (e && typeof e.label === "string" ? e.label.trim() : "");
     if (!label) throw new Error(`Row ${i + 1}: a name is required for a restricted holiday.`);
@@ -128,10 +135,10 @@ export function importDeveloperUsage(json) {
     const devKey = normalizeEmpId(rawId);
     if (!devKey) throw new Error(`Row ${i + 1}: employeeId is required (alphanumeric).`);
     const date = e && e.date;
-    if (!isISO(date)) throw new Error(`Row ${i + 1}: date must be a real "YYYY-MM-DD".`);
+    if (!isISODate(date)) throw new Error(`Row ${i + 1}: date must be a real "YYYY-MM-DD".`);
     const year = date.slice(0, 4);
     const name = e && typeof e.name === "string" ? e.name.trim() : "";
-    ledger[devKey] = ledger[devKey] || {};
+    if (!Object.hasOwn(ledger, devKey)) ledger[devKey] = {};
     // Enforce the model on import: one restricted holiday per developer per year.
     if (ledger[devKey][year] && ledger[devKey][year].date !== date) {
       throw new Error(`Row ${i + 1}: ${rawId} already has a ${year} restricted holiday (${ledger[devKey][year].date}). Only one per calendar year.`);

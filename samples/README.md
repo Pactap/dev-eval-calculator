@@ -1,16 +1,16 @@
 # Bulk data samples
 
-Reference files for the **Admin → Bulk data → Import & export** panel. Each is a plain JSON list of
-`{ date, day, name }` rows. Download the matching **Sample** in-app to get the same template pre-filled.
+Unlock **Admin → Bulk data → Import & Export**. Choose **Sample** for a template or **Download** for a backup. **Upload replaces the selected dataset across all years.** In shared mode this affects the team. Keep developer usage exports private.
 
-| File | Uploads to | Notes |
-| --- | --- | --- |
-| `company-holidays-sample.json` | Company holidays | `name` optional. Weekend dates are recorded but have no scoring impact. |
-| `restricted-holidays-sample.json` | Restricted holidays | `name` required. A developer may avail **one per calendar year**; the same day is open to every developer independently. |
-| `developer-usage-sample.json` | Developer usage | One row per developer per year (`employeeId` + the restricted holiday used). Employee IDs are matched case-insensitively, alphanumeric only (`PT-1042` = `pt1042`). |
+Each version-1 sample is a JSON object with `type`, `version` and one array. The upload also accepts the array on its own.
 
-Rules on import:
-- `date` must be a real `YYYY-MM-DD`. `day` is derived from the date — you don't need to get it right.
-- Uploading **replaces** the whole dataset with the file's contents.
-- A date cannot be both a company holiday and a restricted holiday.
-- Developer usage allows at most one restricted holiday per employee ID per calendar year.
+| Sample | Upload row | Array | Fields |
+| --- | --- | --- | --- |
+| [Company holidays](company-holidays-sample.json) | Company Holidays | `holidays` | `date`, optional `name` |
+| [Restricted pool](restricted-holidays-sample.json) | Restricted Holidays | `restrictedHolidays` | `date`, required `name` |
+| [Developer usage](developer-usage-sample.json) | Developer Usage | `usage` | `employeeId`, `date`, optional `name` |
+
+- Supply real `YYYY-MM-DD` dates. The app derives weekday and year from the date. It ignores supplied `day` and `year` values on import.
+- Keep company and restricted dates separate. A weekend or company holiday cannot be selected as a restricted day on a sprint. Check usage against the declared pool before upload.
+- Employee IDs match after removing punctuation and spaces and ignoring case. `PT-1042` and `pt1042` refer to one developer. Two different dates for the same developer and calendar year are rejected.
+- Use **Evaluation Parameters → Import JSON** only for a full configuration export. Its `holidays` array holds date strings while the company holiday sample contains named rows.

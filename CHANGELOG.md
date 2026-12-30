@@ -4,6 +4,40 @@ All notable changes to this project are documented here.
 
 The format is inspired by Keep a Changelog, and this project follows semantic versioning.
 
+## 4.10.0 - 2026-12-30
+
+Band edge values now take the lower band, and band labels no longer share a number.
+
+### Security
+
+- The Worker verifies shared Admin access. Local Admin uses a separate passphrase per browser profile.
+- Public settings reject developer usage files. The Worker limits request sizes, browser origins and protected request rates.
+- Shared changes use serialized storage and revision checks. Existing installations require a fresh secret and [storage migration](worker/README.md).
+- Updated Vite and DOMPurify to address dependency advisories.
+
+### Changed
+
+- **Reward bands are now exclusive of their lower edge and inclusive of their upper** (was the reverse). A value exactly on an edge takes the **lower** band: Efficiency 100% scores 1.10× (was `100%+` at 1.30×); Planned Hours 90% scores 1.50× (was 1.75×); Issue Persistence 10% scores 1.50× (was 1.00×) and 40% scores 0.30× (was −0.50×). The lowest band keeps its own bottom edge (0%).
+- **"Below N" bands stop short of N.** Planned Hours `Below 30` and Efficiency `Below 70%` (was `70% and Below`) exclude their top number, so exactly 30% stays in `30-40` (0.30×, unchanged) and exactly 70% now scores in `70-80%` (0.40×, was 0.20×). Stored as `exclusiveMax` on the band and editable as **Below max** in the admin band editor.
+- **Band labels now name only the values each band includes.** Planned Hours: `91-100`, `81-90`, `71-80`, `61-70`, `51-60`, `41-50`, `30-40`, `Below 30`. Efficiency: `100%+`, `91-100%`, `81-90%`, `70-80%`, `Below 70%`. Issue Persistence: `0-10%`, `11-20%`, `21-30%`, `31-40%`, `40%+`. The open-ended `100%+` and `40%+` start strictly above their number.
+- Default Efficiency ranges are re-stated for the new rule (`91-100%` is above 90 up to 100, and so on), so a fractional value such as 90.5% now falls in `91-100%` (was `81-90%`).
+- Saved configurations are upgraded **once** on load (`bandsVersion: 2`): the previously shipped ranges, labels and "Below N" bands are converted; anything an admin has customised is left as authored, and later edits are never rewritten.
+
+### Fixed
+
+- Floating-point noise can no longer move an exact edge value into the wrong band (2.4 of 6 hours is 40%, not 40.00000000000001%).
+
+- A missing Code Quality grade earns zero for that parameter until a valid grade is selected. Missing grades and reversed sprint dates block sprint locking and PDF export.
+- Settings and bulk imports check dates. Numeric strings are normalized and `exclusiveMax` must be boolean. The zero-closure row uses the configured final band label.
+- Removing a sprint releases its recorded holiday. Date edits cannot strand claims. Failed writes retain the selection and report the error. The Worker checks the original date and saves a move in a single ledger write.
+- Availability shows all in-period restricted holidays across years. The PDF holiday count now uses the same period filter.
+- Generated sprint names avoid existing names. Evaluation and sprint inputs have associated labels.
+
+### Testing and rollout
+
+- See the [regression checks](docs/TESTING.md) and run `npm run test:e2e` for isolated Chromium checks against local storage and the Worker with in-memory KV.
+- Roll out the Worker before the client for holiday moves. Shared mode no longer silently writes to a local ledger or uploads old browser usage. Review any legacy records before explicitly importing them.
+
 ## 4.9.3 - 2026-07-16
 
 Clarify that reopens can reach back to earlier sprints.

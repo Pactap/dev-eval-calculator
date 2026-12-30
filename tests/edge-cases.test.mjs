@@ -8,7 +8,7 @@ import {
   addDaysISO, toISO, parseLocalDate,
   sanitizePdfText,
 } from "../src/utils.js";
-import { DEFAULT_CONFIG } from "../src/constants.js";
+import { DEFAULT_CONFIG, upgradeBands } from "../src/constants.js";
 import { validateConfig } from "../src/configValidation.js";
 
 const CFG = DEFAULT_CONFIG;
@@ -68,30 +68,109 @@ test("countWorkingDaysInWindow: sprint identical to the quarter equals the quart
    getBand — exact threshold boundaries for every band table
    ================================================================= */
 
-test("getBand: planned-hours thresholds are min-inclusive / max-exclusive", () => {
-  assert.equal(getBand(100, CFG.plannedHoursBands).label, "90-100");
-  assert.equal(getBand(90, CFG.plannedHoursBands).label, "90-100");
-  assert.equal(getBand(89.999, CFG.plannedHoursBands).label, "80-90");
-  assert.equal(getBand(80, CFG.plannedHoursBands).label, "80-90");
-  assert.equal(getBand(0, CFG.plannedHoursBands).label, "Below 30");
+// Rule: each label names the values its band includes. A value exactly on an edge
+// belongs to the LOWER band (min-exclusive / max-inclusive), and the lowest band keeps
+// its own bottom edge. Exception: a "Below N" band (exclusiveMax) stops short of N,
+// so N itself belongs to the band above it.
+
+test("getBand: planned-hours edge values", () => {
+  assert.equal(getBand(100, CFG.plannedHoursBands).label, "91-100");
+  assert.equal(getBand(90.001, CFG.plannedHoursBands).label, "91-100");
+  assert.equal(getBand(90, CFG.plannedHoursBands).label, "81-90");
+  assert.equal(getBand(80, CFG.plannedHoursBands).label, "71-80");
+  assert.equal(getBand(40.01, CFG.plannedHoursBands).label, "41-50");
+  assert.equal(getBand(40, CFG.plannedHoursBands).label, "30-40");
+  assert.equal(getBand(30, CFG.plannedHoursBands).label, "30-40");       // exactly 30 is NOT "Below 30"
+  assert.equal(getBand(29.99, CFG.plannedHoursBands).label, "Below 30");
+  assert.equal(getBand(0, CFG.plannedHoursBands).label, "Below 30");     // bottom edge of the lowest band
 });
 
-test("getBand: efficiency thresholds incl. open-ended top band", () => {
-  assert.equal(getBand(100, CFG.efficiencyBands).label, "100%+");
-  assert.equal(getBand(120, CFG.efficiencyBands).label, "100%+"); // over 100%
-  assert.equal(getBand(99.9, CFG.efficiencyBands).label, "91-100%");
+test("getBand: efficiency edge values incl. open-ended top band", () => {
+  assert.equal(getBand(100, CFG.efficiencyBands).label, "91-100%"); // exactly 100% is not "100%+"
+  assert.equal(getBand(100.01, CFG.efficiencyBands).label, "100%+");
+  assert.equal(getBand(120, CFG.efficiencyBands).label, "100%+");
   assert.equal(getBand(91, CFG.efficiencyBands).label, "91-100%");
-  assert.equal(getBand(90.99, CFG.efficiencyBands).label, "81-90%");
-  assert.equal(getBand(71, CFG.efficiencyBands).label, "71-80%");
-  assert.equal(getBand(70.99, CFG.efficiencyBands).label, "70% and Below");
-  assert.equal(getBand(0, CFG.efficiencyBands).label, "70% and Below");
+  assert.equal(getBand(90, CFG.efficiencyBands).label, "81-90%");
+  assert.equal(getBand(81, CFG.efficiencyBands).label, "81-90%");
+  assert.equal(getBand(80, CFG.efficiencyBands).label, "70-80%");
+  assert.equal(getBand(70, CFG.efficiencyBands).label, "70-80%");      // exactly 70 is NOT "Below 70%"
+  assert.equal(getBand(69.99, CFG.efficiencyBands).label, "Below 70%");
+  assert.equal(getBand(0, CFG.efficiencyBands).label, "Below 70%");    // bottom edge of the lowest band
 });
 
-test("getBand: issue-persist thresholds incl. open-ended top band", () => {
-  assert.equal(getBand(0, CFG.issuePersistBands).label, "0-10%");
-  assert.equal(getBand(10, CFG.issuePersistBands).label, "10-20%");
-  assert.equal(getBand(40, CFG.issuePersistBands).label, "40%+");
+test("getBand: issue-persist edge values incl. open-ended top band", () => {
+  assert.equal(getBand(0, CFG.issuePersistBands).label, "0-10%"); // bottom edge of the lowest band, not the fallback
+  assert.equal(getBand(10, CFG.issuePersistBands).label, "0-10%");
+  assert.equal(getBand(10.01, CFG.issuePersistBands).label, "11-20%");
+  assert.equal(getBand(40, CFG.issuePersistBands).label, "31-40%");
+  assert.equal(getBand(40.01, CFG.issuePersistBands).label, "40%+");
   assert.equal(getBand(999, CFG.issuePersistBands).label, "40%+");
+});
+
+test("getBand: float noise on an exact edge still resolves to the right band", () => {
+  const up = (2.2 + 0.2) / 6 * 100;   // 2.4 of 6 hrs is exactly 40%, but computes to 40.00000000000001
+  assert.notEqual(up, 40);
+  assert.equal(getBand(up, CFG.plannedHoursBands).label, "30-40");
+  const down = (4.1 + 0.1) / 6 * 100; // exactly 70%, but computes to 69.99999999999999
+  assert.notEqual(down, 70);
+  assert.equal(getBand(down, CFG.efficiencyBands).label, "70-80%"); // must not slip into "Below 70%"
+});
+
+test("default band labels name only the values each band includes", () => {
+  assert.deepEqual(CFG.plannedHoursBands.map(b => b.label),
+    ["91-100", "81-90", "71-80", "61-70", "51-60", "41-50", "30-40", "Below 30"]);
+  assert.deepEqual(CFG.efficiencyBands.map(b => b.label),
+    ["100%+", "91-100%", "81-90%", "70-80%", "Below 70%"]);
+  assert.deepEqual(CFG.issuePersistBands.map(b => b.label),
+    ["0-10%", "11-20%", "21-30%", "31-40%", "40%+"]);
+});
+
+// Bands exactly as shipped before v4.10 (what every saved config still holds).
+const LEGACY = {
+  plannedHoursBands: [
+    { label: "90-100", min: 90, max: 100.01, multiplier: 1.75 },
+    { label: "80-90", min: 80, max: 90, multiplier: 1.5 },
+    { label: "70-80", min: 70, max: 80, multiplier: 1.2 },
+    { label: "60-70", min: 60, max: 70, multiplier: 1 },
+    { label: "50-60", min: 50, max: 60, multiplier: 0.75 },
+    { label: "40-50", min: 40, max: 50, multiplier: 0.5 },
+    { label: "30-40", min: 30, max: 40, multiplier: 0.3 },
+    { label: "Below 30", min: 0, max: 30, multiplier: 0 },
+  ],
+  efficiencyBands: [
+    { label: "100%+", min: 100, max: Infinity, multiplier: 1.3 },
+    { label: "91-100%", min: 91, max: 100, multiplier: 1.1 },
+    { label: "81-90%", min: 81, max: 91, multiplier: 0.8 },
+    { label: "71-80%", min: 71, max: 81, multiplier: 0.4 },
+    { label: "70% and Below", min: 0, max: 71, multiplier: 0.25 }, // admin-edited multiplier
+  ],
+  issuePersistBands: [
+    { label: "0-10%", min: 0, max: 10, multiplier: 1.5 },
+    { label: "10-20%", min: 10, max: 20, multiplier: 1 },
+    { label: "20-30%", min: 20, max: 30, multiplier: 0.7 },
+    { label: "30-40%", min: 30, max: 40, multiplier: 0.3 },
+    { label: "40%+", min: 40, max: Infinity, multiplier: -0.5 },
+  ],
+};
+
+test("upgradeBands: previously shipped bands become the current labels, ranges and edges", () => {
+  for (const key of Object.keys(LEGACY)) {
+    const up = upgradeBands(key, LEGACY[key]);
+    assert.deepEqual(up.map(b => b.label), CFG[key].map(b => b.label), key);
+    for (const v of [0, 10, 29.99, 30, 40, 69.99, 70, 71, 80, 81, 90, 91, 100, 100.01]) {
+      assert.equal(getBand(v, up).label, getBand(v, CFG[key]).label, `${key} @ ${v}`);
+    }
+  }
+  const eff = upgradeBands("efficiencyBands", LEGACY.efficiencyBands);
+  assert.equal(getBand(50, eff).multiplier, 0.25); // admin-edited multiplier survives
+});
+
+test("upgradeBands: current defaults and customised bands are left untouched", () => {
+  for (const key of Object.keys(LEGACY)) {
+    assert.deepEqual(upgradeBands(key, CFG[key]), CFG[key], key);
+  }
+  const custom = [{ label: "Stretch", min: 50, max: 75, multiplier: 1 }];
+  assert.deepEqual(upgradeBands("efficiencyBands", custom), custom);
 });
 
 /* =================================================================
@@ -127,7 +206,7 @@ test("computeSprintResult: planned-hours over 100% is clamped to the top band", 
     reopenedTickets: "0", doneTickets: "5",
   }, 2, 7, CFG);
   assert.ok(r.phPct > 100);        // 100/35 ≈ 285%
-  assert.equal(r.phB.label, "90-100");
+  assert.equal(r.phB.label, "91-100");
 });
 
 test("computeSprintResult: efficiency over 100% (closed>assigned) lands in top band", () => {
@@ -318,4 +397,11 @@ test("sanitizePdfText maps non-Latin-1 typography to ASCII (fixes PDF garbling)"
   const out = sanitizePdfText("emoji 🚀 and 汉字 →");
   assert.ok(!/[^\x00-\xFF]/.test(out));
   assert.ok(out.includes("->"));
+});
+
+test("a renamed legacy efficiency row cannot open a gap in its neighbour", () => {
+  const old = LEGACY.efficiencyBands.map((b, i) => i === 1 ? { ...b, label: "Stretch" } : b);
+  const bands = upgradeBands("efficiencyBands", old);
+  assert.deepEqual(bands[1], old[1]);
+  assert.equal(getBand(90.5, bands).multiplier, 0.8);
 });

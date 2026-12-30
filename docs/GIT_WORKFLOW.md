@@ -58,7 +58,7 @@ Reviewers should check:
 - UI remains usable in light and dark mode.
 - New scoring behavior has tests.
 - No unrelated generated files are committed.
-- `npm run check` passes.
+- The app checks, Worker tests and isolated browser tests pass.
 
 ## Local Quality Gate
 
@@ -66,9 +66,11 @@ Run this before handing off a branch:
 
 ```bash
 npm run check
+node --test worker/*.test.mjs
+npm run test:e2e
 ```
 
-This runs the Node tests and the production build.
+The first command runs app unit tests and builds production assets. The remaining commands verify Worker routes and storage, then browser workflows. See [Contributing](../CONTRIBUTING.md) for setup. The production preview can reach the live Worker, so use the isolated test server for browser checks.
 
 ## Files Not To Commit
 
@@ -76,8 +78,10 @@ The `.gitignore` excludes:
 
 - `node_modules/`
 - `dist/`
+- `.e2e/` reports, downloads, logs and traces
+- `.env` and `.env.*` files
 - local logs
 - local assistant/tooling metadata
 - OS-generated files
 
-If a generated artifact is needed for release, document why it should be committed before adding it.
+Keep secrets, usage exports and employee reports out of Git. See [Security](../SECURITY.md) for data handling and the [Worker rollout guide](../worker/README.md) for shared releases.

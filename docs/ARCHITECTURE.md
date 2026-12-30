@@ -1,124 +1,55 @@
 # Architecture
 
-## Overview
+Vite builds one React application with a relative production asset base for GitHub Pages. Scoring, analytics and PDF creation run in the browser. Setting `VITE_CONFIG_API` at build time enables shared configuration and holiday usage through a Cloudflare Worker and one SQLite-backed Durable Object.
 
-Developer Sprint Evaluation Calculator is a client-side React application. There is no backend, API layer, persistence layer, or server-side rendering. The browser owns all state for the active session, and the scoring engine is implemented as pure JavaScript functions.
+## State ownership and lifetime
 
-The application follows a simple composition model:
+`src/main.jsx` nests the application under React Strict Mode, an error boundary, `NotificationProvider` and `ConfigProvider`. The active tab is React state. Switching views keeps the evaluation mounted in `App.jsx`.
 
-```text
-App.jsx
-  QuarterConfig
-  Portfolio KPI panel
-  SprintCard[]
-    MetricSection[]
-    ScoreTable
-  CorrelationChart
-  QuarterlySummary
-```
+| Owner | Data | Lifetime |
+| --- | --- | --- |
+| `App.jsx` | Report details, period, base, capacity, sprint inputs, lock snapshots and selected view | Current page only. Reloading clears these values. |
+| `useTheme` in `App.jsx` | Light, Dark or System preference | Browser storage under `theme` |
+| `configStore.jsx` | Weights, bands, grades, company dates, names and restricted pool | Browser cache under `devEvalConfig.v1`, optionally shared through `/config` |
+| `restrictedHolidays.js` | Local usage by developer key and calendar year | Browser storage under `rhLedger.v1` in local mode |
+| `configStore.jsx` and Worker | Shared holiday usage | Durable Object record `rhLedger`, with a browser copy in memory while Admin is unlocked |
+| `AdminUnlock.jsx` and `configStore.jsx` | Editing access and shared passkey | In memory until lock or reload |
 
-## State Ownership
+A restricted-holiday entry can include an employee ID, date, sprint name and financial quarter label. The developer key uses the normalized Employee ID or a normalized name if no usable ID exists. An unidentified selection remains in its sprint only. Use the Employee ID before recording usage so the ledger can identify the developer consistently.
 
-`src/App.jsx` is the only stateful orchestration layer for business data.
+## Evaluation pipeline
 
-| State | Purpose |
-| --- | --- |
-| `quarterStart` | Quarter start date in `YYYY-MM-DD` format. |
-| `quarterEnd` | Quarter end date in `YYYY-MM-DD` format. |
-| `quarterLocked` | Disables quarter configuration edits when true. |
-| `quarterBase` | Total base score for the quarter. Defaults to `90`. |
-| `dailyCapacity` | Work capacity in hours per weekday. Defaults to `7`. |
-| `sprints` | Array of sprint records created by `createSprint()`. |
+1. `QuarterConfig` sends changes to `App.jsx`. Defaults are 90 points and 6 hours per productive day. The end date follows the start by 84 days until manually edited. Locking an untouched period generates drafts on a 14-day cadence.
+2. `utils.js` counts weekdays excluding company holidays. The daily rate is the evaluation base divided by that count, or zero if there are no productive days.
+3. `App.jsx` derives `sprintsWithWD`. If a sprint begins on the preceding sprint's end date, the earlier sprint owns that day. Each sprint excludes its own restricted holiday. Its full productive span determines allotted hours. Only days inside the evaluation earn base points.
+4. `scoring.js` computes each open sprint from those counts, the daily rate, capacity and active configuration. Locking captures counts and `lockedResult`. The app reuses that result until unlock even when settings or dates change. `computeQuarterlySummary` aggregates both open and frozen results.
+5. The workspace and `AnalyticsView` consume the same results. `analytics.js` prepares series and `analyticsCharts.js` builds Chart.js configurations. The app loads `pdfReport.js` on demand for export. Both the availability panel and report use `summarizeAvailability` from `availability.js` to limit holiday totals to the evaluation period.
 
-Theme state is managed by `useTheme()` inside `App.jsx`, persisted in `localStorage`, and applied through the `data-theme` attribute on `<html>`.
+See [Scoring](SCORING.md) for the formulas and [Frontend](FRONTEND.md) for the controls.
 
-## Derived Values
+## Configuration and migration
 
-The app uses memoized derived values rather than duplicating calculations across components.
+`DEFAULT_CONFIG` and `createSprint` live in `constants.js`. The store calls `reviveConfig` in `configValidation.js` for saved data, network reads and Settings imports. It validates structure and dates, fills missing defaults, converts numeric strings and restores JSON `null` upper bounds to infinity. Bulk calendar and usage files go through separate parsers in `bulkIO.js`.
 
-```text
-quarterStart + quarterEnd
-  -> totalWorkingDays
+For versions before `bandsVersion: 2`, `upgradeBands` matches the old label and both bounds together. It preserves custom multipliers, renamed or re-ranged rows and explicit edge choices. The normalized configuration carries version 2. `getBand` rounds percentages to six decimals before comparing edges. The lower band owns a shared edge unless its `exclusiveMax` flag transfers that edge to the next band. The bottom band includes its minimum.
 
-quarterBase + totalWorkingDays
-  -> dailyRate
+With the API configured, the store fetches public `GET /config` at startup. The Worker returns validated settings or `null` when unset. Unlocking Admin never automatically uploads cached configuration or local usage. Admin edits trigger a debounced `PUT /config` while unlocked.
 
-sprints
-  -> sprintsWithWD
+## Shared storage and access
 
-sprintsWithWD + dailyRate + dailyCapacity
-  -> sprintResults
+Local Admin uses a passphrase set up per browser profile. Shared Admin verifies the entered passkey with `GET /rh`. The Worker checks `X-Passkey` against its `ADMIN_PASSKEY` secret for every ledger operation and configuration write. It checks browser origins against `ALLOWED_ORIGINS` and applies `AUTH_LIMITER` before authentication. An unavailable limiter blocks protected requests with `503`.
 
-sprintResults + totalWorkingDays + dailyRate
-  -> quarterlySummary
-```
+`worker/storage.js` routes requests to the same named `SharedState` instance through `SHARED_STATE`. The object serializes each read, precondition check and write with `blockConcurrencyWhile`. On first access it imports each document separately from the legacy `CONFIG` namespace. Failed validation leaves that document uninitialized. After import, all reads and writes use Durable Object storage. See the [Worker rollout guide](../worker/README.md#setup-and-migration) for the write pause, private backups and verification.
 
-## Module Ownership
+Each document stores its value and revision together. Successful responses carry an `ETag` for that document. Both `PUT /config` and bulk `PUT /rh` require the matching revision in `If-Match`. Missing tags return `428`. A stale tag returns `412` so the client can fetch the current document and reconcile changes.
 
-| Module | Responsibility |
-| --- | --- |
-| `src/constants.js` | Thresholds, multipliers, weights, and sprint factory. |
-| `src/scoring.js` | Pure scoring and aggregation functions. |
-| `src/utils.js` | Pure helper utilities for bands and dates. |
-| `src/App.jsx` | State ownership, derived values, app-level layout. |
-| `src/App.css` | Complete visual system and responsive behavior. |
-| `src/components/*` | Presentational and interaction components. |
+## Restricted-holiday writes
 
-## Data Flow
+- The workspace checks the declared pool, counted sprint dates, weekends, company holidays and one-per-calendar-year quota. Moving a shared boundary or removing a sprint cannot leave an adjacent claim outside its counted dates.
+- In local mode the workspace can record usage directly. In shared mode an explicit bulk import replaces the entire ledger through `PUT /rh`.
+- A move sends `previous` with the recorded developer key, year and date alongside the new entry in `POST /rh/claim`. The Worker checks the previous date and destination quota before writing once. Clearing or removing a tracked sprint uses `POST /rh/release` with the original identity and date. The UI waits for success and surfaces rejected changes.
+- Concurrent claims see the latest committed ledger. A stale date or conflicting destination returns `409` and leaves both slots unchanged.
 
-Data flows downward as props. Events flow upward through callbacks.
+## Test boundaries
 
-```text
-QuarterConfig -> App
-  onChangeStart
-  onChangeEnd
-  onChangeBase
-  onChangeCapacity
-  onToggleLock
-
-SprintCard -> App
-  onUpdate
-  onToggleLock
-  onRemove
-
-App -> Components
-  quarter config
-  sprint records
-  computed results
-  quarterly summary
-  resolved theme
-```
-
-There is no Redux, Context API, router, or global event bus. That keeps the app small and easy to reason about.
-
-## Sprint Locking Model
-
-Locking a sprint captures a score snapshot:
-
-1. The current sprint working days are resolved.
-2. `computeSprintResult` is executed with the current daily rate and capacity.
-3. The computed result is stored on the sprint as `lockedResult`.
-4. Future recalculations reuse `lockedResult` until the sprint is unlocked.
-
-This ensures completed sprint outcomes do not drift if the quarter configuration is later changed.
-
-## Rendering Strategy
-
-The UI is a single route and renders immediately after React mounts. Components are intentionally shallow:
-
-- `QuarterConfig` owns no business state.
-- `SprintCard` owns only local date input state to keep native date pickers stable.
-- `CorrelationChart` owns a Chart.js instance ref and destroys it on updates.
-- `QuarterlySummary` and `ScoreTable` are pure display components.
-
-## Extension Points
-
-Common changes should be made in predictable places:
-
-| Change | Primary files |
-| --- | --- |
-| Change scoring bands | `src/constants.js`, tests |
-| Change metric weights | `src/constants.js`, `src/scoring.js`, tests |
-| Add a scoring parameter | `constants.js`, `scoring.js`, `SprintCard.jsx`, `ScoreTable.jsx`, tests |
-| Change dashboard styling | `src/App.css` |
-| Change chart data | `CorrelationChart.jsx` |
+`npm test` runs pure module tests. `node --test worker/*.test.mjs` exercises Worker routes and migration with in-memory KV and Durable Object bindings. `npm run test:e2e` starts the isolated Vite server in `tests/serve.mjs` and runs browser tests. Shared cases call the actual Worker handler with a separate in-memory store per namespace and a test-only passkey. The server ignores environment files. The production bundle can contact live services when opened.

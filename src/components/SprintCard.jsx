@@ -1,4 +1,3 @@
-import { useState, useEffect } from "react";
 import { formatDate, addDaysISO, isWeekend, countWeekends } from "../utils.js";
 import { useConfig } from "../configStore.jsx";
 import { Pill } from "./Pill.jsx";
@@ -7,7 +6,7 @@ import { ScoreTable } from "./ScoreTable.jsx";
 
 export function SprintCard({
   index, sprint, sprintWithWD, result, isLocked, exceedsQuarter,
-  quarterLocked, quarterStart, quarterEnd, dailyRate, restrictedHolidayPool = [], rhWritable = true,
+  quarterLocked, quarterStart, quarterEnd, dailyRate, restrictedHolidayPool = [], rhWritable = true, rhBusy = false, reversed,
   onUpdate, onSetRestrictedHoliday, onToggleLock, onRemove, canRemove,
 }) {
   const { config } = useConfig();
@@ -44,15 +43,18 @@ export function SprintCard({
     : [];
   const weekendDays = hasDates ? countWeekends(rhEffMin, s.endDate) : 0;
 
-  const [localStartDate, setLocalStartDate] = useState(s.startDate);
-  const [localEndDate, setLocalEndDate] = useState(s.endDate);
-
-  useEffect(() => { setLocalStartDate(s.startDate); }, [s.startDate]);
-  useEffect(() => { setLocalEndDate(s.endDate); }, [s.endDate]);
-
   let cardClass = "card sprint-card";
   if (exceedsQuarter) cardClass += " sprint-card--exceeds";
   else if (isLocked) cardClass += " sprint-card--locked";
+
+  const numberField = (label, field) => (
+    <label className="metric__input-field">
+      <span className="label">{label}</span>
+      <input type="number" min="0" step={field.endsWith("Hours") ? "any" : 1} placeholder="0"
+        value={s[field]} disabled={isLocked} className={`input${isLocked ? " input--disabled" : ""}`}
+        onChange={e => onUpdate(field, e.target.value)} />
+    </label>
+  );
 
   const renderMetricContent = (key) => {
     switch (key) {
@@ -60,18 +62,8 @@ export function SprintCard({
         return {
           children: (
             <div className="metric__inputs">
-              <div className="metric__input-field">
-                <label className="label">Completed</label>
-                <input type="number" min="0" placeholder="0" value={s.completedHours} disabled={isLocked}
-                  className={`input${isLocked ? " input--disabled" : ""}`}
-                  onChange={e => onUpdate("completedHours", e.target.value)} />
-              </div>
-              <div className="metric__input-field">
-                <label className="label">Collab</label>
-                <input type="number" min="0" placeholder="0" value={s.collaborationHours} disabled={isLocked}
-                  className={`input${isLocked ? " input--disabled" : ""}`}
-                  onChange={e => onUpdate("collaborationHours", e.target.value)} />
-              </div>
+              {numberField("Completed", "completedHours")}
+              {numberField("Collab", "collaborationHours")}
             </div>
           ),
           resultDisplay: hasInput ? (
@@ -88,7 +80,7 @@ export function SprintCard({
           children: (
             <div className="metric__inputs metric__inputs--quality">
               {codeQualityOptions.map(opt => (
-                <button key={opt.label} disabled={isLocked}
+                <button key={opt.label} disabled={isLocked} aria-pressed={s.codeQuality === opt.label}
                   className={`cq-btn${s.codeQuality === opt.label ? " cq-btn--active" : ""}${isLocked ? " cq-btn--disabled" : ""}`}
                   onClick={() => onUpdate("codeQuality", opt.label)}>
                   {opt.label}
@@ -107,18 +99,8 @@ export function SprintCard({
         return {
           children: (
             <div className="metric__inputs">
-              <div className="metric__input-field">
-                <label className="label">Tickets Marked Closed</label>
-                <input type="number" min="0" placeholder="0" value={s.closedTickets} disabled={isLocked}
-                  className={`input${isLocked ? " input--disabled" : ""}`}
-                  onChange={e => onUpdate("closedTickets", e.target.value)} />
-              </div>
-              <div className="metric__input-field">
-                <label className="label">Tickets Assigned</label>
-                <input type="number" min="0" placeholder="0" value={s.assignedTickets} disabled={isLocked}
-                  className={`input${isLocked ? " input--disabled" : ""}`}
-                  onChange={e => onUpdate("assignedTickets", e.target.value)} />
-              </div>
+              {numberField("Tickets Marked Closed", "closedTickets")}
+              {numberField("Tickets Assigned", "assignedTickets")}
             </div>
           ),
           resultDisplay: hasInput ? (
@@ -133,19 +115,8 @@ export function SprintCard({
         return {
           children: (
             <div className="metric__inputs">
-              <div className="metric__input-field">
-                <label className="label">Tickets Reopened</label>
-                <input type="number" min="0" placeholder="0" value={s.reopenedTickets} disabled={isLocked}
-                  className={`input${isLocked ? " input--disabled" : ""}`}
-                  onChange={e => onUpdate("reopenedTickets", e.target.value)} />
-              </div>
-              <div className="metric__input-field">
-                {/* Same shared value as Efficiency's Tickets Marked Closed (the IP denominator). */}
-                <label className="label">Tickets Marked Closed</label>
-                <input type="number" min="0" placeholder="0" value={s.closedTickets} disabled={isLocked}
-                  className={`input${isLocked ? " input--disabled" : ""}`}
-                  onChange={e => onUpdate("closedTickets", e.target.value)} />
-              </div>
+              {numberField("Tickets Reopened", "reopenedTickets")}
+              {numberField("Tickets Marked Closed", "closedTickets")}
             </div>
           ),
           resultDisplay: hasInput ? (
@@ -168,7 +139,7 @@ export function SprintCard({
           <span className={`sprint-card__number${isLocked ? " sprint-card__number--locked" : ""}`}>{index + 1}</span>
           <div className="sprint-card__title-block">
             <div className="sprint-card__name-row">
-              <input type="text" value={s.name} placeholder={`Sprint ${index + 1}`} disabled={isLocked}
+              <input type="text" aria-label={`Sprint ${index + 1} name`} value={s.name} placeholder={`Sprint ${index + 1}`} disabled={isLocked}
                 className={`sprint-card__name${isLocked ? " sprint-card__name--locked" : ""}`}
                 onChange={e => onUpdate("name", e.target.value)} />
               {s.draft && !isLocked && <span className="sprint-card__draft-badge">Draft</span>}
@@ -177,11 +148,19 @@ export function SprintCard({
           </div>
         </div>
         <div className="sprint-card__actions">
-          <button className="btn btn--sm" onClick={onToggleLock}>{isLocked ? "Unlock" : "Lock"}</button>
-          {canRemove && <button className="btn btn--sm btn--danger" onClick={onRemove}>Remove</button>}
+          <button className="btn btn--sm" disabled={rhBusy || (!isLocked && (reversed || r.missingGrade))} onClick={onToggleLock}>{isLocked ? "Unlock" : "Lock"}</button>
+          {canRemove && <button className="btn btn--sm btn--danger" disabled={rhBusy} onClick={onRemove}>Remove</button>}
         </div>
       </div>
 
+      {reversed && (
+        <div className="sprint-card__warning" role="alert">Sprint start date is after the end date.</div>
+      )}
+      {r.missingGrade && (
+        <div className="sprint-card__warning" role="alert">
+          Select a Code Quality grade before locking or exporting. Until then, Code Quality earns zero points.
+        </div>
+      )}
       {exceedsQuarter && (
         <div className="sprint-card__warning">
           Sprint end date ({formatDate(s.endDate)}) exceeds quarter end ({formatDate(quarterEnd)}). Adjust the end date.
@@ -190,35 +169,35 @@ export function SprintCard({
 
       <div className="sprint-card__dates">
         <div className="sprint-card__date-field">
-          <label className="label">Start date</label>
-          <input type="date" value={localStartDate} disabled={isLocked}
+          <label className="label" htmlFor={`sprint-${s.id}-startDate`}>Start date</label>
+          <input id={`sprint-${s.id}-startDate`} type="date" value={s.startDate} disabled={isLocked || rhBusy}
             min={quarterLocked ? quarterStart : undefined} max={quarterLocked ? quarterEnd : undefined}
             className={`input${isLocked ? " input--disabled" : ""}`}
-            onChange={e => { setLocalStartDate(e.target.value); onUpdate("startDate", e.target.value); }} />
+            onChange={e => onUpdate("startDate", e.target.value)} />
         </div>
         <div className="sprint-card__date-field">
-          <label className="label">End date</label>
-          <input type="date" value={localEndDate} disabled={isLocked}
-            min={localStartDate || (quarterLocked ? quarterStart : undefined)} max={quarterLocked ? quarterEnd : undefined}
+          <label className="label" htmlFor={`sprint-${s.id}-endDate`}>End date</label>
+          <input id={`sprint-${s.id}-endDate`} type="date" value={s.endDate} disabled={isLocked || rhBusy}
+            min={s.startDate || (quarterLocked ? quarterStart : undefined)} max={quarterLocked ? quarterEnd : undefined}
             className={`input${isLocked ? " input--disabled" : ""}`}
-            onChange={e => { setLocalEndDate(e.target.value); onUpdate("endDate", e.target.value); }} />
+            onChange={e => onUpdate("endDate", e.target.value)} />
         </div>
         <div className="sprint-card__stat-field">
-          <label className="label">{r.leaks ? "Total days" : "Work days"}</label>
+          <span className="label">{r.leaks ? "Total days" : "Work days"}</span>
           <div className="input input--green">{sw.workingDays || "-"}</div>
         </div>
         {r.leaks && (
           <div className="sprint-card__stat-field">
-            <label className="label">In-quarter</label>
+            <span className="label">In-quarter</span>
             <div className="input input--green">{r.wdInQuarter}</div>
           </div>
         )}
         <div className="sprint-card__stat-field">
-          <label className="label">Base pts</label>
+          <span className="label">Base pts</span>
           <div className="input input--display">{r.bp.toFixed(2)}</div>
         </div>
         <div className="sprint-card__stat-field">
-          <label className="label">Allotted hrs</label>
+          <span className="label">Allotted hrs</span>
           <div className="input input--display">{r.ah.toFixed(0)}</div>
         </div>
       </div>
@@ -265,9 +244,9 @@ export function SprintCard({
       {!isLocked && s.startDate && s.endDate && (
         <div className="sprint-card__rh">
           <div className="sprint-card__rh-field">
-            <label className="label">Restricted holiday <span className="sprint-card__rh-opt">optional · 1 / year</span></label>
-            <select className="input" value={s.restrictedHoliday || ""}
-              disabled={!rhWritable || (rhOptions.length === 0 && !s.restrictedHoliday)}
+            <label className="label" htmlFor={`sprint-${s.id}-rh`}>Restricted holiday <span className="sprint-card__rh-opt">optional · 1 / year</span></label>
+            <select id={`sprint-${s.id}-rh`} className="input" value={s.restrictedHoliday || ""}
+              disabled={rhBusy || !rhWritable || (rhOptions.length === 0 && !s.restrictedHoliday)}
               onChange={e => onSetRestrictedHoliday(e.target.value)}>
               <option value="">None</option>
               {rhOptions.map(e => (
@@ -280,7 +259,7 @@ export function SprintCard({
           </div>
           <p className="sprint-card__rh-note">
             {!rhWritable && !s.restrictedHoliday
-              ? "Unlock in Scoring rules (passkey) to record a restricted holiday."
+              ? "Unlock Admin to record a restricted holiday."
               : s.restrictedHoliday
                 ? `${availedRh ? availedRh.label + " — " : ""}excluded from this sprint's productive hours. Pro-rata, so it lowers the target proportionally, not the developer's score.`
                 : rhOptions.length
