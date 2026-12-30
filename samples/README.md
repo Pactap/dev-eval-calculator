@@ -8,7 +8,7 @@ Each version-1 sample is a JSON object with `type`, `version` and one array. The
 | --- | --- | --- | --- |
 | [Company holidays](company-holidays-sample.json) | Company Holidays | `holidays` | `date`, optional `name` |
 | [Restricted pool](restricted-holidays-sample.json) | Restricted Holidays | `restrictedHolidays` | `date`, required `name` |
-| [Developer usage](developer-usage-sample.json) | Developer Usage | `usage` | `employeeId`, `date`, optional `name` |
+| [Developer usage](developer-usage-sample.json) | Developer Usage | `usage` | `employeeId`, `date`, optional `name`, `sprintName` and `quarterLabel`. Legacy rows without IDs retain their `devKey`. |
 
 - Supply real `YYYY-MM-DD` dates. The app derives weekday and year from the date. It ignores supplied `day` and `year` values on import.
 - Keep company and restricted dates separate. A weekend or company holiday cannot be selected as a restricted day on a sprint. Check usage against the declared pool before upload.

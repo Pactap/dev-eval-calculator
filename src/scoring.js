@@ -1,4 +1,35 @@
-import { getBand, sprintLabel } from "./utils.js";
+import { addDaysISO, getBand, parseLocalDate, sprintLabel, toISO } from "./utils.js";
+
+export const isPositiveNumber = value => Number.isFinite(value) && value > 0;
+
+function sharesProductiveDay(start, end, a, b) {
+  const excluded = new Set([...a.sprintHolidays, ...b.sprintHolidays]);
+  const last = parseLocalDate(end);
+  for (const d = parseLocalDate(start); d <= last; d.setDate(d.getDate() + 1)) {
+    if (d.getDay() !== 0 && d.getDay() !== 6 && !excluded.has(toISO(d))) return true;
+  }
+  return false;
+}
+
+export function sprintOverlaps(sprints) {
+  // Each row owns its counted start and holiday exclusions, frozen when locked.
+  const starts = sprints.map(s => s.sharesStartBoundary ? addDaysISO(s.startDate, 1) : s.startDate);
+  const errors = sprints.map(() => "");
+  for (const [i, a] of sprints.entries()) {
+    if (!starts[i] || !a.endDate) continue;
+    for (let j = 0; j < i; j++) {
+      const b = sprints[j];
+      if (!starts[j] || !b.endDate) continue;
+      const start = starts[i] > starts[j] ? starts[i] : starts[j];
+      const end = a.endDate < b.endDate ? a.endDate : b.endDate;
+      if (start > end || !sharesProductiveDay(start, end, a, b)) continue;
+      const message = `${sprintLabel(b)} and ${sprintLabel(a)} overlap. Adjust their dates so each productive day counts once.`;
+      errors[i] ||= message;
+      errors[j] ||= message;
+    }
+  }
+  return errors;
+}
 
 export function computeSprintResult(sprint, dailyRate, dailyCapacity, config) {
   const { weights, plannedHoursBands, codeQualityOptions, efficiencyBands, issuePersistBands } = config;

@@ -1,11 +1,17 @@
 // Model one Cloudflare namespace per test environment, including the input gate.
-export function fakeNamespace(SharedState, env) {
-  const records = new Map();
+export function fakeNamespace(SharedState, env, records = new Map()) {
   let queue = Promise.resolve();
   const instance = new SharedState({
     storage: {
-      get(key) { return structuredClone(records.get(key)); },
-      put(key, record) { records.set(key, structuredClone(record)); },
+      get(key) {
+        return structuredClone(Array.isArray(key)
+          ? new Map(key.filter(id => records.has(id)).map(id => [id, records.get(id)]))
+          : records.get(key));
+      },
+      put(key, record) {
+        const entries = typeof key === "string" ? { [key]: record } : key;
+        for (const [id, value] of Object.entries(structuredClone(entries))) records.set(id, value);
+      },
     },
     blockConcurrencyWhile(fn) {
       const result = queue.then(fn);

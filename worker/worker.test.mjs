@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker, { SharedState } from "./worker.js";
 import { fakeNamespace } from "./storage.fake.mjs";
+import { fingerprint } from "../src/reportSignatures.js";
+import { jsPDF } from "jspdf";
 
 const KEY = "not-a-real-credential-just-test-data";
 const ORIGIN = "https://app.example";
@@ -11,7 +13,10 @@ function mkEnv() {
     AUTH_LIMITER: { limit: async () => ({ success: true }) },
     CONFIG: { store: {}, async get(k) { return this.store[k] ?? null; } },
   };
-  env.SHARED_STATE = fakeNamespace(SharedState, env);
+  const developers = ["a1", "a2", "a", "b", "test", "pt1042"].map(id => ({
+    id, empId: id.toUpperCase(), revision: 1, active: true, intervals: [{ start: "2020-01-01", end: null }],
+  }));
+  env.SHARED_STATE = fakeNamespace(SharedState, env, new Map([["developers", developers]]));
   return env;
 }
 function request(path, method, body, key, headers = {}) {
@@ -25,8 +30,70 @@ function request(path, method, body, key, headers = {}) {
   });
 }
 const req = (method, body, key) => request("/config", method, body, key);
-const reqTo = (path, method, body, key) => request(path, method, JSON.stringify(body), key);
+function reqTo(path, method, body, key) {
+  if (path === "/rh/claim" && body?.devKey) {
+    body = { developerId: body.devKey, developerRevision: 1, ...body, entry: { empId: body.devKey.toUpperCase(), ...body.entry } };
+  }
+  return request(path, method, JSON.stringify(body), key);
+}
 const usage = async env => (await (await worker.fetch(reqTo("/rh", "GET", undefined, KEY), env)).json()).ledger;
+
+test("report operations fail closed when the object has an older contract", async () => {
+  const env = mkEnv();
+  const body = { sha256: "a".repeat(64) };
+  const state = env.SHARED_STATE.get("global");
+  assert.equal((await state.fetch(reqTo("/future", "POST", {}))).status, 404);
+  assert.equal((await state.fetch(request("/reports/register", "GET"))).status, 404);
+  for (const status of [400, 200]) {
+    state.fetch = async () => Response.json({ error: "Old handler" }, { status });
+    const response = await worker.fetch(reqTo("/reports/verify", "POST", body), env);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "Report registry unavailable" });
+  }
+});
+
+test("restore a synthetic registry and migrated documents without rereading legacy KV", async () => {
+  const env = mkEnv();
+  const records = new Map();
+  env.SHARED_STATE = fakeNamespace(SharedState, env, records);
+  const config = { weights: { ph: 0.4 } };
+  const ledger = { test01: { 2027: { date: "2027-03-10", empId: "TEST01", sprintName: "Sprint 003", quarterLabel: "Q1" } } };
+  env.CONFIG.store = { scoring: JSON.stringify(config), rhLedger: JSON.stringify(ledger) };
+  const read = async () => (await worker.fetch(req("GET"), env)).json();
+  assert.deepEqual(await read(), config);
+  assert.deepEqual(await usage(env), ledger);
+  const pdf = new jsPDF().text("Synthetic restore check", 20, 20).output("blob");
+  const report = async (file, register = false) => {
+    const body = { sha256: await fingerprint(file) };
+    // Seed a pre-archive signature directly. No public route can issue one.
+    if (register) return env.SHARED_STATE.get("global").report(body.sha256, {});
+    const response = await worker.fetch(reqTo("/reports/verify", "POST", body), env);
+    assert.equal(response.status, 200);
+    return (await response.json()).verified;
+  };
+  assert.equal(await report(pdf, true), true);
+  // Never persist or print the synthetic signing material.
+  const snapshot = structuredClone(records);
+  records.clear();
+  env.CONFIG.get = () => { throw new Error("KV retired"); };
+  assert.equal(await report(pdf), false);
+  env.SHARED_STATE = fakeNamespace(SharedState, env, snapshot);
+  assert.deepEqual(await read(), config);
+  assert.deepEqual(await usage(env), ledger);
+  assert.equal(await report(pdf), true);
+  const updated = new Blob([pdf, " "]);
+  assert.equal(await report(updated), false);
+  assert.equal(await report(updated, true), true);
+  assert.equal(await report(pdf), true);
+  for (const missing of ["signing-public-v1", "signing-private-v1"]) {
+    const incomplete = new Map(snapshot);
+    incomplete.delete(missing);
+    env.SHARED_STATE = fakeNamespace(SharedState, env, incomplete);
+    const before = structuredClone(incomplete);
+    await assert.rejects(env.SHARED_STATE.get("global").report("b".repeat(64), {}), /Incomplete/);
+    assert.deepEqual(incomplete, before);
+  }
+});
 
 test("GET returns null before anything is stored", async () => {
   const r = await worker.fetch(req("GET"), mkEnv());
@@ -114,7 +181,7 @@ test("release frees the slot so a new date can be claimed", async () => {
 
 test("PUT /rh bulk-replaces the whole ledger (admin import), passkey-gated", async () => {
   const env = mkEnv();
-  const ledger = { pt1042: { "2026": { date: "2026-03-06", name: "Holi" } } };
+  const ledger = { pt1042: { "2026": { date: "2026-03-06", name: "Holi", empId: "PT1042" } } };
   const noKey = await worker.fetch(reqTo("/rh", "PUT", ledger), env);
   assert.equal(noKey.status, 401);
   assert.equal(env.CONFIG.store.rhLedger, undefined);
@@ -246,39 +313,37 @@ test("shared document revisions stay strong for If-Match through Cloudflare", as
   }
 });
 
-test("only Admin can register fingerprints, public checks disclose only the signature result", async () => {
+test("fingerprint-only registration retired, public checks disclose only the signature result", async () => {
   const env = mkEnv();
   const report = { sha256: "a".repeat(64) };
   const check = (body = report) => worker.fetch(reqTo("/reports/verify", "POST", body), env);
   const sign = (body = report, key = KEY) => worker.fetch(reqTo("/reports/register", "POST", body, key), env);
-  assert.equal((await sign(report, "")).status, 401);
+  assert.equal((await sign(report, "")).status, 404);
+  assert.equal((await sign()).status, 404);
   assert.deepEqual(await (await check()).json(), { verified: false });
   for (const invalid of [{ ...report, employee: "test" }, { sha256: "a".repeat(63) }, null]) {
-    assert.equal((await sign(invalid)).status, 400);
     assert.equal((await check(invalid)).status, 400);
   }
   assert.equal((await check({ sha256: "x".repeat(150) })).status, 413);
   const other = { sha256: "b".repeat(64) };
-  assert.deepEqual(await (await sign()).json(), { verified: true });
+  await env.SHARED_STATE.get("global").report(report.sha256, {});
   assert.deepEqual(await (await check(other)).json(), { verified: false });
-  assert.deepEqual(await (await sign(other)).json(), { verified: true });
   assert.deepEqual(await (await check()).json(), { verified: true });
   assert.deepEqual(env.CONFIG.store, {});
   env.AUTH_LIMITER.limit = async () => ({ success: false });
   assert.equal((await check()).status, 429);
-  assert.equal((await sign()).status, 429);
 });
 
 test("protect every private route with throttling and a fresh secret", async () => {
   const env = mkEnv();
   const seen = [];
   env.AUTH_LIMITER.limit = async ({key}) => { seen.push(key); return { success: false }; };
-  for (const [path, method] of [["/config","PUT"],["/rh","GET"],["/rh","PUT"],["/rh/claim","POST"],["/rh/release","POST"]]) {
+  for (const [path, method] of [["/config","PUT"],["/rh","GET"],["/rh","PUT"],["/rh/claim","POST"],["/rh/release","POST"],["/developers","GET"],["/developers","POST"],["/archive","POST"]]) {
     const r = await worker.fetch(request(path, method, undefined, KEY, { "CF-Connecting-IP": "192.0.2.5" }), env);
     assert.equal(r.status, 429);
     assert.equal(r.headers.get("Retry-After"), "60");
   }
-  assert.deepEqual(seen, Array(5).fill("192.0.2.5"));
+  assert.deepEqual(seen, Array(8).fill("192.0.2.5"));
   assert.equal((await worker.fetch(req("GET"), env)).status, 200);
   for (const patch of [{ AUTH_LIMITER: undefined }, { ADMIN_PASSKEY: undefined, PASSKEY: KEY }, { ADMIN_PASSKEY: "short" }, { PASSKEY: KEY }]) {
     assert.equal((await worker.fetch(reqTo("/rh", "GET", undefined, KEY), { ...mkEnv(), ...patch })).status, 503);

@@ -1,78 +1,75 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useConfig } from "../configStore.jsx";
 import { createLocalPasskey, hasLocalPasskey } from "../localPasskey.js";
 
-/**
- * The single, centralized unlock/lock control for the whole Admin tab. Unlocking
- * (passkey) enables editing of every admin surface and reveals the write-only
- * panels (Bulk data, Developer usage); locking returns everything to read-only.
- */
 export function AdminUnlock() {
-  const { unlocked, unlock, lock, configApiEnabled } = useConfig();
-  const [prompt, setPrompt] = useState("");
+  const { unlock, configApiEnabled } = useConfig();
+  const [creating, setCreating] = useState(() => !configApiEnabled && !hasLocalPasskey());
   const [pending, setPending] = useState(false);
-  const [keyError, setKeyError] = useState("");
-  const creating = prompt === "create";
-  const label = configApiEnabled ? "Passkey" : creating ? "New local passphrase" : "Local passphrase";
+  const [error, setError] = useState("");
+  const request = useRef();
+  useEffect(() => () => request.current?.abort(), []);
 
-  const openPrompt = () => {
-    setKeyError("");
-    try {
-      setPrompt(configApiEnabled || hasLocalPasskey() ? "unlock" : "create");
-    } catch (err) {
-      setKeyError(err.message);
-    }
-  };
-
-  const submitKey = async (e) => {
-    e.preventDefault();
+  async function signIn(event) {
+    event.preventDefault();
     if (pending) return;
-    const fields = e.currentTarget.elements;
+    const fields = event.currentTarget.elements;
     const key = fields.passkey.value;
     if (creating && key !== fields.confirmation.value) {
-      setKeyError("Passphrases do not match.");
+      setError("Passphrases do not match.");
       fields.confirmation.select();
       return;
     }
+    setError("");
     setPending(true);
-    setKeyError("");
+    request.current = new AbortController();
     try {
       if (creating) {
         await createLocalPasskey(key);
-        setPrompt("unlock");
+        setCreating(false);
       }
-      if (await unlock(key)) setPrompt("");
-      else setKeyError(configApiEnabled ? "Incorrect passkey." : "Incorrect local passphrase.");
+      if (!await unlock(key, request.current.signal)) {
+        setError(configApiEnabled ? "Incorrect passkey." : "Incorrect local passphrase.");
+      }
     } catch (err) {
-      setKeyError(configApiEnabled && err instanceof TypeError ? "Could not unlock. Check your connection and try again." : err.message);
+      setError(err instanceof TypeError ? "Could not sign in. Check your connection and try again." : err.message);
     } finally {
       setPending(false);
     }
-  };
-
-  if (unlocked) {
-    return <button className="btn btn--sm" onClick={lock} title="Return everything to read-only">Lock editing</button>;
   }
 
+  const label = configApiEnabled ? "Passkey" : creating ? "New local passphrase" : "Local passphrase";
   return (
-    <div className="admin-unlock">
-      {prompt ? (
-        <form className="admin-unlock__form" onSubmit={submitKey} onChange={() => setKeyError("")}>
-          {creating && <small className="admin-unlock__err">Choose a passphrase for editing in this browser only.</small>}
-          <input type="password" name="passkey" className="input" autoFocus required disabled={pending}
-            autoComplete={creating ? "new-password" : "off"} placeholder={label} aria-label={label} />
-          {creating && <input type="password" name="confirmation" className="input" required disabled={pending}
-            autoComplete="new-password" placeholder="Confirm passphrase" aria-label="Confirm passphrase" />}
-          <button className="btn btn--sm btn--primary" type="submit" disabled={pending}>
-            {pending ? "Unlocking…" : creating ? "Create and unlock" : "Unlock"}
+    <main className="admin-login">
+      <div className="admin-login__panel">
+        <div className="admin-login__intro">
+          <div className="admin-wordmark"><span className="brand__mark">DE</span>Performance Evaluation Centre</div>
+          <div>
+            <p className="eyebrow">{configApiEnabled ? "Shared workspace" : "Local workspace"}</p>
+            <h2>{configApiEnabled ? "Developer evaluations" : "Calculator settings"}</h2>
+            <p>{configApiEnabled
+              ? "Manage developer profiles, review signed reports and set evaluation rules for your team."
+              : "Manage scoring, holidays and local signatures in this browser. Developer profiles and report history require a shared Worker."}</p>
+          </div>
+        </div>
+        <form className="admin-login__form" onSubmit={signIn} onChange={() => setError("")}>
+          <h1>{creating ? "Set up local Admin" : "Admin sign in"}</h1>
+          <p>{creating ? "Create a passphrase for this browser profile." : configApiEnabled
+            ? "Enter your Admin passkey to continue." : "Use the passphrase for this browser profile."}</p>
+          <label><span className="label">{label}</span>
+            <input type="password" name="passkey" className="input" autoFocus required disabled={pending}
+              autoComplete="off" placeholder={label} aria-invalid={!!error} />
+          </label>
+          {creating && <label><span className="label">Confirm passphrase</span>
+            <input type="password" name="confirmation" className="input" required disabled={pending} autoComplete="new-password" />
+          </label>}
+          {error && <div role="alert">{error}</div>}
+          <button className="btn btn--primary" disabled={pending}>
+            {pending ? "Signing in…" : creating ? "Create and sign in" : "Sign in"}
           </button>
+          <a href="#workspace"><span aria-hidden="true">←</span> Back to calculator</a>
         </form>
-      ) : (
-        <button className="btn btn--sm btn--primary" onClick={openPrompt}>
-          Unlock to edit
-        </button>
-      )}
-      {keyError && <div className="settings-panel__warn admin-unlock__err" role="alert">{keyError}</div>}
-    </div>
+      </div>
+    </main>
   );
 }

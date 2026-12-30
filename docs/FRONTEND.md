@@ -1,6 +1,6 @@
 # Frontend guide
 
-`App.jsx` owns the evaluation and the selected view. The top bar shows an India Standard Time clock, four tabs and the theme control. Switching tabs keeps current sprint inputs and lock snapshots. Reloading clears them, so export the report before leaving the page.
+`App.jsx` owns the evaluation and the selected view. The top bar shows an India Standard Time clock, three tabs, Admin sign-in and the theme control. Switching tabs keeps current sprint inputs and lock snapshots. Reloading clears them, so export the report before leaving the page.
 
 ## Workspace
 
@@ -17,7 +17,7 @@ Enter one to three digits after the fixed Sprint prefix. Short entries are padde
 
 Sprint dates are controlled by the parent. A reversed range or missing grade blocks that sprint's lock and full report export. A missing grade earns zero Code Quality points until a current grade is selected. Locked scores stay frozen until the reviewer unlocks the sprint.
 
-Choose a declared restricted holiday on a productive day owned by the sprint. Clear it before moving that day outside the sprint. Removing the sprint releases a tracked entry. Shared changes require Admin access. During a write the affected controls are disabled, and a rejected write leaves the existing selection visible.
+Choose a declared restricted holiday on a productive day owned by the sprint. Clear it before moving that day outside the sprint. Removing the sprint releases a tracked entry. Local and shared changes require Admin access. During a write the affected controls are disabled, and a rejected write leaves the existing selection visible.
 
 ## Reports
 
@@ -30,9 +30,9 @@ Open **Workspace → Reports**, choose the report type, then select **Export PDF
 
 The filename uses the included sprint numbers in report order and the generation date in India Standard Time, for example `Dev-Eval-Report-Sprints-001-006-2026-12-30.pdf`. A single sprint uses `Sprint-001`. The developer name is included when supplied. Provisional reports include `Provisional` in the filename and page headers.
 
-Review data warnings before export. Add optional observations and goals under **Manager feedback** after entering the Employee ID. Each field accepts 600 characters. Notes are per employee and report type, and reload clears them. Shared Admin-signed PDFs include a QR code linking to the calculator’s `#verify` file picker. The QR contains no identity, score, fingerprint or passkey.
+Review data warnings before export. Sign in as Admin to add optional observations and goals under **Manager feedback** after entering the Employee ID. Each field accepts 600 characters. Draft notes are per developer, period, scope and included sprints. Shared Admin exports retain the included notes. Shared Admin-signed PDFs include a QR code linking to the calculator’s `#verify` file picker. The QR contains no identity, score, fingerprint or passkey.
 
-Both exports are unsigned by default. Unlock Admin before export to sign a report. **Verify PDF** is available to everyone. Choose the file to check the signature, stored separately from the PDF. Use the original calculator site because Acrobat cannot check this detached signature. Shared checks send only the file's SHA-256 fingerprint. Local checks require the original browser profile and site data. A missing signature and an unavailable verification service are different outcomes.
+Anyone can export unsigned reports. Shared Admin selects a developer and archives each signed PDF. Use **Report history** to retrieve originals, review versions and confirm one complete source for a period. **Verify PDF** checks the detached signature using only the fingerprint. Local-only signatures require the original browser profile.
 
 ## Analytics
 
@@ -47,10 +47,10 @@ The chart wrapper destroys the previous Chart.js instance on cleanup. Keep calcu
 
 ## Admin and Framework
 
-`AdminUnlock` enables editing for the current page. Choose **Unlock to edit** in Admin.
+Choose **Admin sign in** to open `#admin`. Private links show the same sign-in page until authentication succeeds. In shared mode the console opens on **Developers**. Use **Add developer** and **Save developer** to create a profile. Open **Report archive** to review historical reports, including those for inactive people. **Back to calculator** retains Admin access. **Sign out** clears the private session and restores the previous public draft.
 
-- **Local mode** requires HTTPS or localhost and browser storage. On first use, enter and confirm a new local passphrase, then choose **Create and unlock**. The browser saves a salted verifier for that profile and origin. The lock controls the UI. It does not encrypt local records.
-- **Shared mode** verifies the passkey with `GET /rh` and loads the private ledger. Unlocking never uploads local settings or usage. Choose **Lock editing** to clear shared usage from memory and return to read-only mode.
+- **Local mode** requires HTTPS or localhost and browser storage. On first use, enter and confirm a new local passphrase, then choose **Create and sign in**. The browser saves a salted verifier for that profile and origin. The lock controls the UI. It does not encrypt local records.
+- **Shared mode** verifies the passkey with `GET /rh` and loads the private ledger. Unlocking never uploads local settings or usage. Choose **Sign out** to clear shared usage from memory and return to read-only mode.
 
 The browser and Worker validate configuration and reject unrelated data, including private usage rows. Shared configuration saves and bulk ledger replacements include the version last read (`ETag`) in `If-Match`. If another admin has saved changes, preserve your work and review the latest data before reapplying edits. Export in-progress evaluations before reloading. See [Security](../SECURITY.md).
 

@@ -4,7 +4,7 @@
 // derived from the date on export and re-derived (not trusted) on import.
 
 import { dayName, isISODate } from "./utils.js";
-import { normalizeEmpId, canonicalEmpId } from "./restrictedHolidays.js";
+import { normalizeEmpId, canonicalEmpId, isValidEmpId } from "./restrictedHolidays.js";
 import { checkFields } from "./configValidation.js";
 
 function calendarRows(json, type, key) {
@@ -79,7 +79,8 @@ export function importRestrictedPool(json) {
 }
 
 /* ---------------- Developer usage (the restricted-holiday ledger) ---------------- */
-// ledger: { [devKey]: { [year]: { date, name?, empId?, sprintName? } } }
+// ledger: { [devKey]: { [year]: { date, name?, empId?, sprintName?, quarterLabel? } } }
+const usageContext = ["sprintName", "quarterLabel"];
 
 export function exportDeveloperUsage(ledger = {}) {
   const usage = [];
@@ -87,16 +88,22 @@ export function exportDeveloperUsage(ledger = {}) {
     const byYear = ledger[devKey] || {};
     Object.keys(byYear).forEach((year) => {
       const e = byYear[year] || {};
-      usage.push({
-        employeeId: canonicalEmpId(e.empId || devKey),
+      const employeeId = canonicalEmpId(e.empId);
+      // A legacy key can be a person's name. Never turn it into an Employee ID.
+      const row = {
+        ...(employeeId ? { employeeId } : { devKey }),
         date: e.date || "",
         day: e.date ? dayName(e.date) : "",
         name: e.name || e.label || "",
         year,
-      });
+      };
+      for (const field of usageContext) {
+        if (typeof e[field] === "string") row[field] = e[field];
+      }
+      usage.push(row);
     });
   });
-  usage.sort((a, b) => (a.employeeId + a.year).localeCompare(b.employeeId + b.year));
+  usage.sort((a, b) => ((a.employeeId ?? a.devKey) + a.year).localeCompare((b.employeeId ?? b.devKey) + b.year));
   return { type: "developerUsage", version: 1, usage };
 }
 
@@ -127,23 +134,37 @@ export const sampleDeveloperUsage = () => ({
 });
 
 export function importDeveloperUsage(json) {
-  const arr = Array.isArray(json) ? json : (json && json.usage);
-  if (!Array.isArray(arr)) throw new Error("Expected a developer-usage file with a `usage` array.");
-  const ledger = {};
+  const arr = calendarRows(json, "developerUsage", "usage");
+  const ledger = Object.create(null);
   arr.forEach((e, i) => {
-    const rawId = e && (e.employeeId ?? e.empId ?? e.id);
-    const devKey = normalizeEmpId(rawId);
-    if (!devKey) throw new Error(`Row ${i + 1}: employeeId is required (alphanumeric).`);
+    const rawId = e?.employeeId ?? e?.empId ?? e?.id;
+    const fields = ["employeeId", "empId", "id", "devKey"].filter(key => Object.hasOwn(e ?? {}, key));
+    if (fields.length !== 1 || (fields[0] !== "devKey" && !isValidEmpId(rawId))) {
+      throw new Error(`Row ${i + 1}: use one text employee ID with letters, digits, spaces or hyphens.`);
+    }
+    const employeeId = canonicalEmpId(rawId);
+    const devKey = rawId === undefined ? e?.devKey : normalizeEmpId(employeeId);
+    if (typeof devKey !== "string" || !devKey.trim() || devKey.length > 256) {
+      throw new Error(`Row ${i + 1}: employeeId is required (1–256 alphanumeric characters).`);
+    }
     const date = e && e.date;
     if (!isISODate(date)) throw new Error(`Row ${i + 1}: date must be a real "YYYY-MM-DD".`);
     const year = date.slice(0, 4);
-    const name = e && typeof e.name === "string" ? e.name.trim() : "";
-    if (!Object.hasOwn(ledger, devKey)) ledger[devKey] = {};
-    // Enforce the model on import: one restricted holiday per developer per year.
-    if (ledger[devKey][year] && ledger[devKey][year].date !== date) {
-      throw new Error(`Row ${i + 1}: ${rawId} already has a ${year} restricted holiday (${ledger[devKey][year].date}). Only one per calendar year.`);
+    const name = (e.name || e.label || "");
+    if (typeof name !== "string") throw new Error(`Row ${i + 1}: name must be a string.`);
+    const entry = { date, name: name.trim() };
+    if (employeeId) entry.empId = employeeId;
+    for (const field of usageContext) {
+      if (!Object.hasOwn(e, field)) continue;
+      if (typeof e[field] !== "string") throw new Error(`Row ${i + 1}: ${field} must be a string.`);
+      entry[field] = e[field];
     }
-    ledger[devKey][year] = { date, name, empId: canonicalEmpId(rawId) };
+    ledger[devKey] ??= {};
+    // Enforce the model on import: one restricted holiday per developer per year.
+    if (ledger[devKey][year] && JSON.stringify(ledger[devKey][year]) !== JSON.stringify(entry)) {
+      throw new Error(`Row ${i + 1}: ${employeeId || devKey} already has a ${year} restricted holiday (${ledger[devKey][year].date}). Only one per calendar year.`);
+    }
+    ledger[devKey][year] = entry;
   });
-  return ledger;
+  return { ...ledger };
 }

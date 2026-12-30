@@ -1,9 +1,34 @@
 // Single source of truth for the app version and its history.
 // Bump APP_VERSION and prepend a CHANGELOG entry on every release
 // (semantic versioning: MAJOR.MINOR.PATCH).
-export const APP_VERSION = "4.10.0";
+export const APP_VERSION = "4.12.0";
 
 export const CHANGELOG = [
+  {
+    version: "4.12.0",
+    date: "2026-12-31",
+    title: "Developer directory and private report history",
+    type: "minor",
+    changes: [
+      "Sign in to a separate Admin console for developers, archived reports, scoring, holidays and data transfers. Sign out to restore the public workspace.",
+      "Shared Admin can maintain developer profiles and select one person for an evaluation and holiday usage.",
+      "Choose General user or enter the Admin passkey at export. Archive the original signed PDF for one completed sprint, cumulative progress or a full evaluation. Repeated exports retrieve the original.",
+      "Resume saved work and compare versions. Confirm one complete sprint set or full report per period for historical trends.",
+    ],
+  },
+  {
+    version: "4.11.0",
+    date: "2026-12-30",
+    title: "Quarterly reports and verified Admin PDFs",
+    type: "minor",
+    changes: [
+      "Review the score and seven charts first. Export a full evaluation or a provisional report covering only completed, locked sprints.",
+      "Anyone can export a PDF. Admin exports register a fingerprint for verification in the calculator.",
+      "Name and number sprints, use the 2027 holiday calendars and see period-specific holiday counts.",
+      "Scoring checks now flag overlapping productive days and invalid base or capacity. Trends identify sprints with no closed tickets.",
+      "Developer usage transfers preserve sprint and quarter details.",
+    ],
+  },
   {
     version: "4.10.0",
     date: "2026-12-30",

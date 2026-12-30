@@ -2,29 +2,37 @@ import { useState } from "react";
 import { useConfig } from "../configStore.jsx";
 import { formatDate } from "../utils.js";
 import { normalizeEmpId, canonicalEmpId, rhConflicts } from "../restrictedHolidays.js";
+import { DeveloperPicker } from "./DeveloperDirectory.jsx";
 
 /**
  * Manage each developer's restricted holiday (one per calendar year) directly in
- * the Admin tab. Adds, edits and removals go through the config store's
+ * the Admin console. Adds, edits and removals go through the config store's
  * claimRh / releaseRh, which are server-authoritative (Cloudflare Worker and Durable Object)
  * when a backend is configured, so the ledger stays consistent across machines.
  * This panel only renders when unlocked, so every write is passkey-protected.
  */
-export function DevUsagePanel() {
+export function DevUsagePanel({ directory }) {
   const { config, configApiEnabled, rhLedger, rhUsage, claimRh, releaseRh } = useConfig();
   const pool = [...(config.restrictedHolidayPool || [])].sort((a, b) => a.date.localeCompare(b.date));
 
-  const [empId, setEmpId] = useState("");
+  const [manualId, setManualId] = useState("");
+  const [usageId, setUsageId] = useState(directory?.selected?.id);
+  const selected = directory?.developers.find(d => d.id === usageId);
+  const empId = directory ? selected?.empId || "" : manualId;
   const [selDate, setSelDate] = useState("");
   const [status, setStatus] = useState(null); // { type, msg }
   const [busy, setBusy] = useState(false);
+  const blocked = busy || directory?.disabled || directory?.loading || !!directory?.error;
+  const people = new Map(directory?.developers.map(d => [normalizeEmpId(d.empId), d]));
 
   const rows = [];
   Object.keys(rhLedger || {}).forEach((devKey) => {
     const byYear = rhLedger[devKey] || {};
     Object.keys(byYear).forEach((year) => {
       const e = byYear[year] || {};
-      rows.push({ devKey, year, empId: canonicalEmpId(e.empId || devKey), date: e.date || "", name: e.name || e.label || "" });
+      const developer = normalizeEmpId(e.empId) === devKey ? people.get(devKey) : null;
+      rows.push({ devKey, year, developer, empId: directory && !developer ? e.empId || devKey : canonicalEmpId(e.empId || devKey),
+        date: e.date || "", name: e.name || e.label || "" });
     });
   });
   rows.sort((a, b) => (a.empId + a.year).localeCompare(b.empId + b.year));
@@ -47,8 +55,8 @@ export function DevUsagePanel() {
     }
     setBusy(true);
     try {
-      await claimRh(devKey, year, { date: entry.date, name: entry.label, empId: canonId });
-      setEmpId(""); setSelDate("");
+      await claimRh(devKey, year, { date: entry.date, name: entry.label, empId: canonId }, undefined, selected);
+      setManualId(""); setSelDate("");
       setStatus({ type: "ok", msg: `Recorded ${entry.label} for ${canonId}.` });
     } catch (e) {
       setStatus({ type: "err", msg: e.message });
@@ -69,7 +77,8 @@ export function DevUsagePanel() {
     }
     setBusy(true);
     try {
-      await claimRh(row.devKey, newYear, { date: entry.date, name: entry.label, empId: row.empId }, { devKey: row.devKey, year: row.year, date: row.date });
+      await claimRh(row.devKey, newYear, { date: entry.date, name: entry.label, empId: row.empId },
+        { devKey: row.devKey, year: row.year, date: row.date }, row.developer);
       setStatus({ type: "ok", msg: `Updated ${row.empId}.` });
     } catch (e) {
       setStatus({ type: "err", msg: `Could not update ${row.empId}: ${e.message}` });
@@ -99,14 +108,17 @@ export function DevUsagePanel() {
       </p>
 
       <div className="dev-usage__add">
-        <input className="input" placeholder="Employee ID (e.g. ABS100)" value={empId}
-          onChange={(e) => setEmpId(e.target.value)} aria-label="Employee ID" />
+        {directory ? <DeveloperPicker {...directory} selected={selected} disabled={blocked} onHistory={null} onManage={null}
+          onSelect={d => { setSelDate(""); setStatus(null); setUsageId(d.id); }} />
+          : <input className="input" placeholder="Employee ID (e.g. ABS100)" value={manualId}
+            onChange={(e) => setManualId(e.target.value)} aria-label="Employee ID" />}
         <select className="input" value={selDate} onChange={(e) => setSelDate(e.target.value)}
-          disabled={!pool.length} aria-label="Restricted holiday">
+          disabled={blocked || !pool.length} aria-label="Restricted holiday">
           <option value="">{pool.length ? "Select restricted holiday" : "No restricted holidays declared"}</option>
           {pool.map((e) => <option key={e.date} value={e.date}>{optionLabel(e)}</option>)}
         </select>
-        <button className="btn btn--sm btn--primary" onClick={add} disabled={busy || !empId.trim() || !selDate}>Add</button>
+        <button className="btn btn--sm btn--primary" onClick={add}
+          disabled={blocked || !empId.trim() || !selDate || (directory && (!selected?.active || selected.pending))}>Add</button>
       </div>
 
       {status && (
@@ -124,11 +136,11 @@ export function DevUsagePanel() {
             <tbody>
               {rows.map((r) => (
                 <tr key={`${r.devKey}-${r.year}`}>
-                  <td className="mono">{r.empId}</td>
+                  <td className="mono">{r.empId}{directory && !r.developer && <div>Unlinked · Review required</div>}</td>
                   <td className="mono">{r.year}</td>
                   <td>
                     <select className="input dev-usage__row-select" aria-label={`Holiday for ${r.empId} in ${r.year}`} value={r.date}
-                      disabled={busy} onChange={(e) => change(r, e.target.value)}>
+                      disabled={blocked || (directory && (!r.developer?.active || r.developer.pending))} onChange={(e) => change(r, e.target.value)}>
                       {!pool.some((p) => p.date === r.date) && r.date && (
                         <option value={r.date}>{(r.name || "Holiday")} · {formatDate(r.date)}</option>
                       )}
@@ -136,7 +148,7 @@ export function DevUsagePanel() {
                     </select>
                   </td>
                   <td className="dev-usage__actions">
-                    <button className="btn btn--xs btn--danger" disabled={busy} onClick={() => remove(r)}>Remove</button>
+                    <button className="btn btn--xs btn--danger" disabled={blocked || (directory && !r.developer)} onClick={() => remove(r)}>Remove</button>
                   </td>
                 </tr>
               ))}

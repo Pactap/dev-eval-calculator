@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 
 The format is inspired by Keep a Changelog, and this project follows semantic versioning.
 
+## 4.12.0 - 2026-12-31
+
+- Replace the Admin tab with a dedicated sign-in page and console. Restrict manager feedback and holiday changes to signed-in admins.
+- Add a private developer directory with employee ID reservations, profile revisions, dated employment and shared holiday lookup.
+- Save shared Admin reports and structured scores before download. Retrieve identical originals and require review for changed versions.
+- Support individual and cumulative provisional exports, direct full evaluations, resuming work and confirming one source for each period in trends.
+- Retire fingerprint-only registration for new shared Admin exports. Preserve verification of existing signed files.
+
+## 4.11.0 - 2026-12-30
+
+- Lead with scores and seven charts in Analytics and PDF reports. Provisional reports include only completed, locked sprints fully inside the period.
+- Let everyone export PDFs. Admin exports support fingerprint verification. Filenames use sprint numbers and the generation date in India.
+- Add sprint numbers and nicknames, put assigned tickets before closed tickets, and include the 2027 holiday calendars with period-specific counts.
+- Reject overlapping productive days and invalid base scores or capacity. Show gaps in Issue Persistence trends where no tickets closed.
+- Skip locked sprint numbers when numbering drafts. Preserve sprint and quarter context in developer usage transfers.
+- Check the release version, Worker and browser tests before publishing Pages.
+
 ## 4.10.0 - 2026-12-30
 
 Band edge values now take the lower band, and band labels no longer share a number.

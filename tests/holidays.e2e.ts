@@ -15,14 +15,29 @@ async function claim({ browser, app, screen }, shared = false) {
   }, { pool, shared });
   await app.open("/");
   if (shared) {
-    await screen.getByRole("tab", "Admin").tap();
-    await screen.getByRole("button", "Unlock to edit").tap();
+    await screen.getByRole("link", "Admin sign in").tap();
     await screen.getByPlaceholder("Passkey").fill(secrets.get("passkey"));
-    await screen.getByRole("button", "Unlock", { exact: true }).tap();
-    await expect(screen.getByRole("button", "Lock editing")).toBeVisible();
-    await screen.getByRole("tab", "Workspace").tap();
+    await screen.getByRole("button", "Sign in", { exact: true }).tap();
+    await expect(screen.getByRole("button", "Sign out")).toBeVisible();
+    await screen.getByRole("button", "Add developer").tap();
+    for (const [label, value] of Object.entries({
+      "First name": "Test", "Last name": "Developer", "Employee ID": "TEST101", "Email ID": "TEST101@example.test",
+      "Designation": "Developer", "Date of joining": "2022-01-01",
+    })) await screen.getByLabel(label).first().fill(value);
+    await screen.getByRole("button", "Save developer").tap();
+    await expect(browser.locator("#developers")).toContainText("Saved ");
+    await screen.getByRole("link", "Back to calculator").tap();
+    await screen.getByRole("combobox", "Select developer").fill("TEST101");
+    await screen.getByRole("option", /TEST101/).tap();
+  } else {
+    await screen.getByRole("link", "Admin sign in").tap();
+    await screen.getByLabel("New local passphrase").fill(secrets.get("local"));
+    await screen.getByLabel("Confirm passphrase").fill(secrets.get("local"));
+    await screen.getByRole("button", "Create and sign in").tap();
+    await expect(screen.getByRole("button", "Sign out")).toBeVisible();
+    await screen.getByRole("link", "Back to calculator").tap();
+    await screen.getByLabel("Employee ID *").fill("TEST101");
   }
-  await screen.getByLabel("Employee ID *").fill("TEST101");
   await browser.locator(".quarter-config input[type=date]").first().fill("2026-12-28");
   await browser.locator("article input[type=date]").first().fill("2026-12-28");
   await browser.locator("article input[type=date]").last().fill("2026-12-31");
@@ -87,7 +102,8 @@ test("availability lists one holiday from each calendar year", async ({ app, bro
 test("shared release failure retains usage and reports the error", async ({ app, browser, screen }) => {
   await claim({ app, browser, screen }, true);
   await browser.route("**/rh/release", route => route.fulfill({ status: 503, json: {} }));
-  await screen.getByRole("tab", "Admin").tap();
+  await screen.getByRole("link", "Admin console").tap();
+  await screen.getByRole("link", "Holiday usage").tap();
   await browser.locator(".dev-usage button").last().tap();
   await expect(browser.locator(".dev-usage")).toContainText("503");
   await expect(browser.locator(".dev-usage tbody")).toContainText("TEST101");
@@ -99,7 +115,8 @@ test("shared claim failure preserves the original entry", async ({ app, browser,
     ? route.fulfill({ status: 503, json: {} }) : route.continue());
   await browser.locator("article select").selectOption({ value: pool[1].date });
   await expect(screen.getByText(/503/).first()).toBeVisible();
-  await screen.getByRole("tab", "Admin").tap();
+  await screen.getByRole("link", "Admin console").tap();
+  await screen.getByRole("link", "Holiday usage").tap();
   await expect(browser.locator(".dev-usage tbody select")).toHaveValue(pool[0].date);
 });
 
@@ -107,14 +124,16 @@ test("shared move and removal update usage under the recorded ID", async ({ app,
   await claim({ app, browser, screen }, true);
   await browser.locator("article select").selectOption({ value: pool[1].date });
   await expect(browser.locator(".nw-chip--accent")).toContainText("Second Day");
-  await screen.getByRole("tab", "Admin").tap();
+  await screen.getByRole("link", "Admin console").tap();
+  await screen.getByRole("link", "Holiday usage").tap();
   await expect(browser.locator(".dev-usage tbody select")).toHaveValue(pool[1].date);
-  await screen.getByRole("tab", "Workspace").tap();
-  await screen.getByLabel("Employee ID *").fill("TEST202");
+  await screen.getByRole("link", "Back to calculator").tap();
+  await expect(browser.locator("#rd-empId")).toHaveCount(0);
   await screen.getByRole("button", "Add sprint").tap();
   await screen.getByRole("button", "Remove").first().tap();
   await expect(screen.getByRole("article")).toHaveCount(1);
-  await screen.getByRole("tab", "Admin").tap();
+  await screen.getByRole("link", "Admin console").tap();
+  await screen.getByRole("link", "Holiday usage").tap();
   await expect(browser.locator(".dev-usage")).toContainText("0 records");
 });
 

@@ -1,6 +1,6 @@
 # Scoring framework
 
-These examples use the [4.10.0 defaults](../src/constants.js). Review the active values in **Admin → Evaluation Parameters → View rules**. The **Framework** tab uses the active configuration for worked examples. [scoring.js](../src/scoring.js) computes each result and the quarterly summary.
+These examples use the [4.12.0 defaults](../src/constants.js). Review the active values in **Admin → Evaluation Parameters → View rules**. The **Framework** tab uses the active configuration for worked examples. [scoring.js](../src/scoring.js) computes each result and the quarterly summary.
 
 ## Quarter allocation
 
@@ -18,7 +18,7 @@ quarter score     = sum of sprint scores
 
 The default base is **90 points** and daily capacity is **6 hours**. The daily rate is zero if there are no productive days. The summary clamps remaining days and remaining base at zero. A multiplier above 1 can lift achieved points above the allocation. A negative multiplier can deduct points.
 
-- The suggested end date is 84 days after the start. Locking an untouched period creates drafts at 14-day intervals. Successive sprints share an endpoint, counted only by the earlier sprint. Other manually entered overlaps can double-count days.
+- The suggested end date is 84 days after the start. Locking an untouched period creates drafts at 14-day intervals. Successive sprints share an endpoint, counted only by the earlier sprint. Resolve overlapping productive days before locking the affected sprint or exporting the affected report. Provisional checks apply to the included locked sprints. Base score and daily capacity must both be positive.
 - A sprint crossing the period boundary uses the full sprint to calculate percentages. For example, ten working days with four inside the period give 60 allotted hours and four days of base credit.
 - The quarter denominator excludes company holidays. A developer's restricted holiday reduces that sprint's allotted hours and, if inside the period, its base points. It does not change the quarter's daily rate.
 
@@ -103,7 +103,7 @@ A 90-point base over 60 working days gives 1.5 points per day. Ten productive da
 
 Admins maintain named company holidays and the optional holiday pool in **Admin → Holiday calendar**. A sprint can hold one restricted holiday, chosen from the pool on a weekday the sprint counts. A company holiday or an endpoint counted by the previous sprint is ineligible. Each developer may use one restricted holiday per calendar year. A period crossing New Year can include two across separate sprints. The workspace and PDF summarize only holidays within the period.
 
-Enter an Employee ID first so the ledger can track the annual quota across evaluations. The app otherwise falls back to the name or, without either identifier, checks only this evaluation. Shared mode requires Admin unlock. The Worker's Durable Object processes changes one at a time, checking the previous claim and destination before saving a move in a single write. It rejects a conflicting claim or stale previous date.
+In shared mode choose the active directory record before recording time off. Standalone use prefers the Employee ID, then the name, and otherwise checks only this evaluation. Shared mode requires Admin unlock. The Worker's Durable Object processes changes one at a time, checking the previous claim and destination before saving a move in a single write. It rejects a conflicting claim or stale previous date.
 
 Clearing a holiday or removing its sprint releases the recorded claim under its original identity. A failed release leaves the sprint and selection visible. Clear the holiday before an edit would move it outside the sprint, including changes to a shared boundary. Reversed sprint dates block locking and export.
 
@@ -116,3 +116,9 @@ For pre-version-2 bands, migration updates only rows matching the old default la
 ## Verification
 
 Use `npm test` for calculation, migration, validation and calendar tests. Run `node --test worker/*.test.mjs` to verify API behavior and storage. Run `npm run test:e2e` for Chromium coverage of the workspace, PDF and holiday workflows. See [Contributing](../CONTRIBUTING.md) for setup.
+
+## Shared evaluation history
+
+The daily rate uses company working days. Credited days also exclude dates outside the developer's employment intervals and recorded restricted leave. The entire schedule establishes ownership of shared endpoints, including in single-sprint reports. Zero work requires explicit confirmation to become official. Calendar or employment changes can require a new review. A previously issued PDF keeps its original values.
+
+Period trends use one explicit confirmation for each developer and date range. A full report or a complete set of approved individual sprints can supply that result. Progress snapshots and additional versions give no extra credit. The Worker blocks overlapping official periods and checks elapsed time, locks, work and calendar coverage. Comparisons pool unrounded totals only for compatible scoring rules, capacity and designation. Cross-period rows retain their prorated points and are excluded from whole-sprint workload ratios.

@@ -43,7 +43,7 @@ export function parameterTrendSeries(results = []) {
     name: label(r, i),
     ph: r1(Math.min(r.phPct, 100)),
     eff: r1(r.effPct),
-    ip: r1(r.ipPct),
+    ip: r.zeroClosed || r.closed === 0 ? null : r1(r.ipPct),
   }));
 }
 

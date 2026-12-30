@@ -94,7 +94,7 @@ export function BulkIOPanel() {
         />
         <IoRow
           title="Developer Usage" count={usageCount} unlocked={unlocked} setStatus={setStatus}
-          desc="Restricted holiday each developer has used (by employee ID, one per year)."
+          desc="One restricted holiday per developer per year. Keep exports private. They can include employee IDs, legacy names, sprints and quarters."
           onSample={() => download(sampleDeveloperUsage(), "developer-usage-sample.json")}
           onExport={() => download(exportDeveloperUsage(rhLedger || {}), "developer-usage.json")}
           onImport={(json) => replaceRhLedger(importDeveloperUsage(json))}

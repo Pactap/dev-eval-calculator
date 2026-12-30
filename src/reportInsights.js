@@ -56,6 +56,8 @@ function chartCaptions(rows, metrics) {
   const largest = metrics.slice().sort((a, b) => b.earned - a.earned)[0];
   const negative = metrics.find(m => m.earned < 0);
   const last = rows.filter(r => r.assigned > 0).at(-1);
+  const closureRate = last ? `${last.name} recorded a ticket closure rate of ${pct(last.effPct)}.`
+    : "No assigned tickets to calculate a closure rate.";
   const used = sum(rows, "comp") + sum(rows, "collab");
   const hours = sum(rows, "ah");
   const targetRows = rows.filter(r => positive(r.bp));
@@ -72,8 +74,9 @@ function chartCaptions(rows, metrics) {
     negative ? `${negative.label} contributed ${points(negative.earned)} points to the total.`
       : largest ? `${largest.label} contributed ${points(largest.earned)} of ${points(sum(rows, "total"))} points.`
       : "No points allocated to these metrics.",
-    last ? `${last.name} recorded a ticket closure rate of ${pct(last.effPct)}.`
-      : "No assigned tickets to calculate a closure rate.",
+    rows.some(r => r.zeroClosed || r.closed === 0)
+      ? `${closureRate} No closed tickets means a gap in Issue Persistence. The worst band still applies.`
+      : closureRate,
     hours ? `${+used.toFixed(1)} of ${+hours.toFixed(1)} available hours were used (${pct(100 * used / hours)}).`
       : "No available hours recorded.",
     `${closed} marked closed, ${assigned} assigned and ${reopened} reopened.`,

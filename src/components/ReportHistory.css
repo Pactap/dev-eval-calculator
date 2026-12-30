@@ -1,0 +1,46 @@
+.history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  padding: clamp(16px, 3vw, 24px);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.history .panel-heading { flex-wrap: wrap; }
+.history strong:not(.positive), .history__review h2, .history__review h3 { color: var(--text-primary); }
+.history .input { font-family: var(--font-sans); }
+.history label { max-width: 100%; }
+.history :disabled { cursor: not-allowed; opacity: .6; }
+.history summary { cursor: pointer; font-weight: 650; color: var(--accent); }
+.history__actions, .history__set { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+.history__actions span[role="status"] { align-self: end; padding: 6px; }
+.history__set { padding: 14px; background: var(--accent-subtle); border-radius: var(--radius-sm); align-items: center; }
+.history__set > div { flex: 1 1 240px; }
+.history__list { overflow: auto; max-height: 64vh; }
+.history__decisions { max-height: 14rem; overflow: auto; }
+.history__list table { min-width: 760px; }
+.history__list thead th { position: sticky; top: 0; background: var(--bg-elevated); color: var(--text-secondary); }
+.history__list th[scope="row"] { text-transform: none; font: inherit; letter-spacing: normal; color: inherit; }
+.history__list :is(th, td) { padding: 12px 8px; }
+.history__list td:last-child { width: 36%; }
+.history__list tbody tr:hover { background: var(--bg-elevated); }
+.history__list input { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+.history__review {
+  width: min(94vw, 960px);
+  max-height: 92dvh;
+  padding: clamp(14px, 3vw, 24px);
+  margin: auto;
+  box-shadow: var(--shadow-lg);
+  color: inherit;
+  font: inherit;
+}
+
+.history__review::backdrop { background: rgb(10 19 37 / 55%); }
+.history__review form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.history__comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px; }
+.history__comparison article { padding: 12px; background: var(--bg-elevated); border-radius: var(--radius-sm); }
+.history__sprint { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-default); }

@@ -1,3 +1,4 @@
+import { sprintLabel } from "../utils.js";
 import { useState } from "react";
 import { useConfig } from "../configStore.jsx";
 
@@ -10,8 +11,9 @@ function Icon({ path }) {
   );
 }
 
-export function ReportScope({ provisional, onChange, disabled }) {
+export function ReportScope({ provisional, onChange, disabled, completed, single, onSingle }) {
   return (
+    <>
     <div className="report-scope" role="radiogroup" aria-label="Report type">
       {["Full evaluation", "Provisional"].map((label, i) => (
         <label key={label}>
@@ -21,6 +23,14 @@ export function ReportScope({ provisional, onChange, disabled }) {
         </label>
       ))}
     </div>
+    {provisional && completed && <label className="sprint-scope">Include
+      <select className="input" value={single} disabled={disabled} onChange={e => onSingle(e.target.value)}>
+        <option value="">All completed sprints</option>
+        {single && !completed.some(s => String(s.id) === single) && <option disabled value={single}>Choose a completed sprint</option>}
+        {completed.map(s => <option key={s.id} value={s.id}>{sprintLabel(s)}</option>)}
+      </select>
+    </label>}
+    </>
   );
 }
 
@@ -58,16 +68,16 @@ function VerifyPdf() {
           disabled={status?.pending} onChange={check} aria-describedby="verify-info" />
       </label>
       <small id="verify-info">{configApiEnabled
-        ? "Only the fingerprint is sent. Your PDF stays on this device."
+        ? "Verification sends only the fingerprint. Your selected file stays on this device."
         : "Local signatures can only be checked in this browser profile."}</small>
       {status && <p role="status" className={status.pending ? "" : status.match ? "positive" : "warning"}>{status.message}</p>}
     </div>
   );
 }
 
-export function ReportTools({ provisional, onChange, total, locked, eligible, exporting,
+export function ReportTools({ provisional, onChange, completed, single, onSingle, total, locked, eligible, exporting,
   blocked, onExport, employee, feedback, onFeedback, warnings }) {
-  const { unlocked, configApiEnabled } = useConfig();
+  const { configApiEnabled, unlocked } = useConfig();
   return (
     <div className="card report-tools">
       <div className="report-create">
@@ -76,23 +86,23 @@ export function ReportTools({ provisional, onChange, total, locked, eligible, ex
           ? <><strong>{eligible} of {total} qualify.</strong> Locked sprints must fall inside the period and end before today in India.</>
           : <><strong>{total} {total === 1 ? "sprint" : "sprints"} included.</strong> {locked === total ? "All are locked." : `${locked} locked and ${total - locked} open.`}</>}</p>
         <div className="report-actions">
-          <ReportScope provisional={provisional} onChange={onChange} disabled={exporting} />
+          <ReportScope provisional={provisional} onChange={onChange} disabled={exporting} completed={completed} single={single} onSingle={onSingle} />
           <button className="btn btn--primary" disabled={exporting || blocked} onClick={onExport}>
             <Icon path="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />
             {exporting ? "Generating…" : "Export PDF"}
           </button>
         </div>
-        <small>{!unlocked ? "Unsigned PDF. Unlock Admin to sign this report." :
-          configApiEnabled ? "Admin will sign this PDF. Scan its QR code to open verification." :
-          "Admin will sign this PDF locally in this browser profile."}</small>
+        <small>{configApiEnabled
+          ? "Choose General user for an unsigned copy or Admin to sign and save the report to private history."
+          : "Choose General user for an unsigned copy or Admin to sign in this browser."}</small>
       </div>
       <VerifyPdf />
       <div className="report-notes">
         {warnings.length > 0 && <ul>{warnings.map(w => <li key={w}>{w}</li>)}</ul>}
-        <details>
-          <summary>Manager feedback <span>{feedback.observations || feedback.goals ? "Included in this PDF" : "Optional"}</span></summary>
+        {unlocked && <details>
+          <summary>Manager feedback <span>{feedback.observations || feedback.goals ? "Included in Admin PDF" : "Optional"}</span></summary>
           <p>{employee
-            ? `Notes for ${employee} appear only in the ${provisional ? "provisional" : "full"} report. Reloading clears all notes.`
+            ? `Notes for ${employee} appear only in the signed ${provisional ? "provisional" : "full"} report. Reloading clears unsaved notes.`
             : "Enter an Employee ID in Developer Details to add feedback."}</p>
           <div>
             {Object.entries({ observations: "Manager observations", goals: "Development goals" }).map(([key, label]) =>
@@ -102,7 +112,7 @@ export function ReportTools({ provisional, onChange, total, locked, eligible, ex
               </label>
             )}
           </div>
-        </details>
+        </details>}
       </div>
     </div>
   );

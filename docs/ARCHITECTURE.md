@@ -1,6 +1,6 @@
 # Architecture
 
-Vite builds one React application with a relative production asset base for GitHub Pages. Scoring, analytics and PDF creation run in the browser. Setting `VITE_CONFIG_API` at build time enables shared configuration and holiday usage through a Cloudflare Worker and one SQLite-backed Durable Object.
+Vite builds one React application with a relative production asset base for GitHub Pages. Scoring, analytics and PDF creation run in the browser. Setting `VITE_CONFIG_API` at build time enables shared configuration, holiday usage, developer profiles and report history through a Cloudflare Worker and one SQLite-backed Durable Object.
 
 ## State ownership and lifetime
 
@@ -8,12 +8,13 @@ Vite builds one React application with a relative production asset base for GitH
 
 | Owner | Data | Lifetime |
 | --- | --- | --- |
-| `App.jsx` | Report details, period, base, capacity, sprint inputs, lock snapshots and selected view | Current page only. Reloading clears these values. |
+| Worker | Developer records, issued reports, stored originals and official decisions | Private Durable Object storage with authorized browser reads |
+| `App.jsx` | Draft report details, period, base, capacity, sprint inputs, lock snapshots and selected view | Current page only. Reloading clears these values. |
 | `useTheme` in `App.jsx` | Light, Dark or System preference | Browser storage under `theme` |
 | `configStore.jsx` | Weights, bands, grades, company dates, names and restricted pool | Browser cache under `devEvalConfig.v1`, optionally shared through `/config` |
 | `restrictedHolidays.js` | Local usage by developer key and calendar year | Browser storage under `rhLedger.v1` in local mode |
 | `configStore.jsx` and Worker | Shared holiday usage | Durable Object record `rhLedger`, with a browser copy in memory while Admin is unlocked |
-| `AdminUnlock.jsx` and `configStore.jsx` | Editing access and shared passkey | In memory until lock or reload |
+| `AdminConsole.jsx`, `AdminUnlock.jsx` and `configStore.jsx` | Private navigation, editing access and shared passkey | In memory until sign-out or page exit. The URL holds only a section name. |
 | `reportSignatures.js` and Worker | Detached Admin signatures | Shared signatures and signing keys live in the Durable Object. Local signatures and public keys live in the original browser profile. |
 
 A restricted-holiday entry can include an employee ID, date, sprint name and financial quarter label. The developer key uses the normalized Employee ID or a normalized name if no usable ID exists. An unidentified selection remains in its sprint only. Use the Employee ID before recording usage so the ledger can identify the developer consistently.
@@ -34,7 +35,7 @@ The selected sprint rows, their results and their summary feed both the browser 
 
 `completedSprints` selects locked rows with a positive base, no frozen cross-period adjustment, both dates inside the evaluation and an end date before the current date in India. Provisional reports use only those snapshots for totals, detail and charts. The quarter's daily rate remains the scoring basis. The percentage of base uses the included sprints' combined base. The filename and report timestamp use the same instant in India Standard Time.
 
-`pdfReport.js` renders a single blob. Unsigned exports download it directly. For Admin exports, the browser hashes the exact bytes and waits for successful signature verification before downloading that blob. In shared mode, `POST /reports/register` requires Admin access and `POST /reports/verify` is public. Only the SHA-256 digest enters the JSON body. Local mode saves a per-report public key and signature and discards the private key. See [Report verification](../SECURITY.md#report-verification).
+`pdfReport.js` renders one blob. Unsigned and local-only reports stay in the browser. Shared Admin exports submit the PDF and a structured snapshot to `POST /archive`. The Worker checks the person and scoring inputs using `lifecycle.js`, stores the original with its signature, and returns the authoritative file. The client checks the returned digest before download. `POST /reports/verify` accepts only the fingerprint. Private developer records are managed separately via `/developers`.
 
 ## Configuration and migration
 

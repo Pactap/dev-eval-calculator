@@ -25,13 +25,24 @@ test("generateSprintPeriods splits a range into shared-boundary 14-day windows, 
 test("renumbering preserves locked rows, nicknames and work, and rejects collisions and overflow", () => {
   const rows = [{ number: 1 }, { number: 2, locked: true }, { number: 3, nickname: "  Launch  ", assignedTickets: "11" }];
   const next = renumberSprints(rows, 0, 42);
-  assert.deepEqual(next.map(sprintLabel), ["Sprint 042", "Sprint 002", "Sprint 044 - Launch"]);
+  assert.deepEqual(next.map(sprintLabel), ["Sprint 042", "Sprint 002", "Sprint 043 - Launch"]);
   assert.equal(next[1], rows[1]);
   assert.equal(next[2].assignedTickets, "11");
   assert.deepEqual(renumberSprints(next, 2, 8).map(sprintLabel), ["Sprint 042", "Sprint 002", "Sprint 008 - Launch"]);
   assert.throws(() => renumberSprints(rows, 0, 2), /already/);
-  for (const number of [0, 1.5, 998, 1000]) assert.throws(() => renumberSprints(rows, 0, number), /999/);
+  assert.deepEqual(renumberSprints(rows, 0, 998).map(s => s.number), [998, 2, 999]);
+  for (const number of [0, 1.5, 999, 1000]) assert.throws(() => renumberSprints(rows, 0, number), /999/);
   assert.equal(rows[0].number, 1);
+});
+
+test("renumbering skips reserved numbers ahead of open rows and fails atomically at the limit", () => {
+  const rows = [{ number: 1 }, { number: 2 }, { number: 999, locked: true }, { number: 998, locked: true }];
+  assert.deepEqual(renumberSprints(rows, 0, 996).map(s => s.number), [996, 997, 999, 998]);
+  assert.throws(() => renumberSprints(rows, 0, 997), /999/);
+  assert.throws(() => renumberSprints(rows, 1, 998), /already/);
+  assert.deepEqual(rows.map(s => s.number), [1, 2, 999, 998]);
+  const middle = [{ number: 1 }, { number: 2 }, { number: 12, locked: true }, { number: 11, locked: true }];
+  assert.deepEqual(renumberSprints(middle, 0, 10).map(s => s.number), [10, 13, 12, 11]);
 });
 
 test("generateSprintPeriods clamps the tail and rejects bad ranges", () => {

@@ -1,5 +1,12 @@
 import { isWeekend, sprintLabel } from "./utils.js";
 
+// Locked rows retain the calendar used to compute their score.
+export function sprintCompanyHolidays(sprint, holidays = []) {
+  const { startDate, endDate, restrictedHoliday, sharesStartBoundary } = sprint;
+  return (sprint.sprintHolidays ?? holidays).filter(date =>
+    date !== restrictedHoliday && date <= endDate && (sharesStartBoundary ? date > startDate : date >= startDate));
+}
+
 /**
  * Summarize the time-off context of an evaluation for the report — company
  * holidays in the period and restricted holidays taken by the developer.

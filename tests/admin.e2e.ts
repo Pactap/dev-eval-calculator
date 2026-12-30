@@ -1,13 +1,13 @@
 import { test } from "@e2e-dev/web";
 import { expect, secrets } from "e2e";
 import { readFileSync, writeFileSync } from "node:fs";
+import { APP_VERSION } from "../src/version.js";
 import { pdfText } from "./pdfText";
 
 async function openShared({ app, screen, browser }) {
   await browser.addInitScript(() => { if (location.protocol === "http:") window.testApi = "/api/" + crypto.randomUUID(); });
   await app.open("/");
-  await screen.getByRole("tab", "Admin").tap();
-  await screen.getByRole("button", "Unlock to edit").tap();
+  await screen.getByRole("link", "Admin sign in").tap();
 }
 
 test("public exports are unsigned, Admin signs completed sprints, anyone can verify", async ({ app, screen, browser }) => {
@@ -36,29 +36,52 @@ test("public exports are unsigned, Admin signs completed sprints, anyone can ver
   await expect(screen.getByRole("radio", "Provisional")).toBeChecked();
   await screen.getByRole("tab", "Workspace").tap();
   await screen.getByRole("radio", "Full evaluation").tap();
-  await browser.locator(".report-notes summary").tap();
-  await screen.getByLabel("Manager observations").fill("Draft feedback only");
-  await screen.getByLabel("Employee ID *").fill("SECOND222");
-  await expect(screen.getByLabel("Manager observations")).toHaveValue("");
-  await screen.getByLabel("Employee ID *").fill("TEST111");
-  await expect(screen.getByLabel("Manager observations")).toHaveValue("Draft feedback only");
-  const unsigned = await browser.waitForDownload(() => screen.getByRole("button", "Export PDF").tap());
-  const admin = screen.getByRole("tab", "Admin");
-  const workspace = screen.getByRole("tab", "Workspace");
-  await admin.tap();
-  await screen.getByRole("button", "Unlock to edit").tap();
+  await expect(browser.locator(".report-notes summary")).toHaveCount(0);
+  await screen.getByRole("button", "Export PDF").tap();
+  const unsigned = await browser.waitForDownload(() => screen.getByRole("button", "General user").tap(), { timeout: 45000 });
+  await screen.getByRole("link", "Admin sign in").tap();
   await screen.getByPlaceholder("Passkey").fill(secrets.get("passkey"));
-  await screen.getByRole("button", "Unlock").tap();
-  await expect(screen.getByRole("button", "Lock editing")).toBeVisible();
-  await workspace.tap();
+  await screen.getByRole("button", "Sign in").tap();
+  await expect(screen.getByRole("button", "Sign out")).toBeVisible();
+  await screen.getByRole("button", "Add developer").tap();
+  for (const [label, value] of Object.entries({
+    "First name": "Test", "Last name": "Developer", "Employee ID": "TEST111", "Email ID": "TEST111@example.test",
+    "Designation": "Developer", "Date of joining": "2022-01-01",
+  })) await screen.getByLabel(label).first().fill(value);
+  await screen.getByRole("button", "Save developer").tap();
+  await expect(browser.locator("#developers")).toContainText("Saved ");
+  await screen.getByRole("link", "Back to calculator").tap();
+  await screen.getByRole("combobox", "Select developer").fill("TEST111");
+  await screen.getByRole("option", /TEST111/).tap();
+  await screen.getByRole("button", "Use current evaluation").tap();
   await screen.getByRole("radio", "Provisional").tap();
   await browser.locator(".report-notes summary").tap();
   await screen.getByLabel("Manager observations").fill("Excellent delivery");
+  await screen.getByRole("radio", "Full evaluation").tap();
+  await expect(screen.getByLabel("Manager observations")).toHaveValue("");
+  await screen.getByLabel("Manager observations").fill("Draft feedback only");
+  await screen.getByRole("radio", "Provisional").tap();
+  await expect(screen.getByLabel("Manager observations")).toHaveValue("Excellent delivery");
   await screen.getByLabel("Development goals").fill("Document release checks");
-  const signed = await browser.waitForDownload(() => screen.getByRole("button", "Export PDF").tap());
-  expect(signed.suggestedFilename).toContain("Provisional-Sprint-001-");
+  // This download includes chart rendering and a round trip to the registry.
+  async function adminExport(checkRejected = false) {
+    await screen.getByRole("button", "Export PDF").tap();
+    await screen.getByRole("button", "Admin", { exact: true }).tap();
+    if (checkRejected) {
+      await screen.getByLabel("Admin passkey").fill(secrets.get("local"));
+      await screen.getByRole("button", "Continue").tap();
+      await expect(browser.locator("dialog [role=alert]")).toBeVisible();
+      await expect(screen.getByRole("button", "Save and download")).toHaveCount(0);
+    }
+    await screen.getByLabel("Admin passkey").fill(secrets.get("passkey"));
+    await screen.getByRole("button", "Continue").tap();
+  }
+  await adminExport(true);
+  const signed = await browser.waitForDownload(() => screen.getByRole("button", "Save and download").tap(), { timeout: 45000 });
+  expect(signed.suggestedFilename).toContain("Provisional-Test-Developer-Sprint-001-");
   expect(pdfText(unsigned.absolutePath)).toContain("UNSIGNED");
   const text = pdfText(signed.absolutePath);
+  expect(text).toContain("Performance Evaluation Centre v" + APP_VERSION);
   expect(text).toContain("ADMIN SIGNED");
   expect(text).toContain("Excellent delivery");
   expect(text).not.toContain("Draft feedback only");
@@ -70,12 +93,12 @@ test("public exports are unsigned, Admin signs completed sprints, anyone can ver
   expect(text).toContain("PROVISIONAL");
   expect(text).toContain("Sprint 001 - Included");
   expect(text).not.toContain("Excluded");
-  await browser.route("**/reports/register", route => route.fulfill({ status: 503, json: {} }));
-  await screen.getByRole("button", "Export PDF").tap();
-  await expect(screen.getByText(/Could not generate PDF: The report registry is unavailable/)).toBeVisible();
-  await admin.tap();
-  await screen.getByRole("button", "Lock editing").tap();
-  await workspace.tap();
+  await browser.route("**/archive", route => route.fulfill({ status: 503, json: {} }));
+  await adminExport();
+  await screen.getByRole("button", "Save and download").tap();
+  await expect(screen.getByText(/Could not generate PDF: Private storage unavailable/)).toBeVisible();
+  await screen.getByRole("button", "Sign out").tap();
+  await expect(browser.locator(".report-notes summary")).toHaveCount(0);
   const file = browser.locator(".pdf-verifier input");
   const result = browser.locator(".pdf-verifier [role=status]");
   await file.setInputFiles([signed.absolutePath]);
@@ -92,33 +115,39 @@ test("public exports are unsigned, Admin signs completed sprints, anyone can ver
 
 test("local editing requires separate setup, confirmation and unlock after reload", async ({ app, screen, browser }) => {
   await app.open("/");
-  const admin = screen.getByRole("tab", "Admin");
-  const prompt = screen.getByRole("button", "Unlock to edit");
-  await admin.tap();
-  await prompt.tap();
+  await screen.getByRole("link", "Admin sign in").tap();
   await screen.getByLabel("New local passphrase").fill(secrets.get("local"));
   await screen.getByLabel("Confirm passphrase").fill(secrets.get("passkey"));
-  const create = screen.getByRole("button", "Create and unlock");
+  const create = screen.getByRole("button", "Create and sign in");
   await create.tap();
   await expect(screen.getByRole("alert")).toContainText("do not match");
   await screen.getByLabel("Confirm passphrase").fill(secrets.get("local"));
   await create.tap();
-  await expect(screen.getByRole("button", "Lock editing")).toBeVisible();
+  await expect(screen.getByRole("button", "Sign out")).toBeVisible({ timeout: 15000 });
   await browser.reload();
-  await admin.tap();
-  await prompt.tap();
+  await expect(browser.locator(".settings-panel")).toHaveCount(0);
   await screen.getByLabel("Local passphrase").fill(secrets.get("passkey"));
-  await screen.getByRole("button", "Unlock").tap();
+  await screen.getByRole("button", "Sign in").tap();
   await expect(screen.getByRole("alert")).toContainText("Incorrect local passphrase");
   await screen.getByLabel("Local passphrase").fill(secrets.get("local"));
-  await screen.getByRole("button", "Unlock").tap();
-  await expect(screen.getByRole("button", "Lock editing")).toBeVisible();
-  await screen.getByRole("tab", "Workspace").tap();
+  await screen.getByRole("button", "Sign in").tap();
+  await expect(screen.getByRole("button", "Sign out")).toBeVisible();
+  await screen.getByRole("link", "Back to calculator").tap();
   await screen.getByLabel("Employee ID *").fill("LOCAL7");
   await screen.getByLabel("Evaluation Start Date *").fill("2026-06-01");
   for (const field of [0, 1]) await browser.locator("article input[type=date]").nth(field).fill("2026-06-01");
   await screen.getByRole("button", "Reports").tap();
-  const pdf = await browser.waitForDownload(() => screen.getByRole("button", "Export PDF").tap());
+  await browser.locator(".report-notes summary").tap();
+  await screen.getByLabel("Manager observations").fill("Local private note");
+  await screen.getByLabel("Employee ID *").fill("SECOND222");
+  await expect(screen.getByLabel("Manager observations")).toHaveValue("");
+  await screen.getByLabel("Employee ID *").fill("LOCAL7");
+  await expect(screen.getByLabel("Manager observations")).toHaveValue("Local private note");
+  await screen.getByRole("button", "Export PDF").tap();
+  await screen.getByRole("button", "Admin", { exact: true }).tap();
+  await screen.getByLabel("Admin passkey").fill(secrets.get("local"));
+  await screen.getByRole("button", "Continue").tap();
+  const pdf = await browser.waitForDownload(() => screen.getByRole("button", "Sign and download").tap(), { timeout: 45000 });
   expect(pdfText(pdf.absolutePath)).toContain("LOCAL ADMIN");
   await browser.reload();
   await screen.getByRole("button", "Reports").tap();
@@ -128,15 +157,14 @@ test("local editing requires separate setup, confirmation and unlock after reloa
 
 test("shared editing requires Worker acceptance and keeps usage out of public settings", async ({ app, screen, browser }) => {
   await openShared({ app, screen, browser });
-  const unlock = screen.getByRole("button", "Unlock");
+  const unlock = screen.getByRole("button", "Sign in");
   await screen.getByPlaceholder("Passkey").fill(secrets.get("local"));
   await unlock.tap();
   await expect(screen.getByRole("alert")).toContainText("Incorrect passkey");
   await expect(browser.locator(".dev-usage")).toHaveCount(0);
   await screen.getByPlaceholder("Passkey").fill(secrets.get("passkey"));
   await unlock.tap();
-  await expect(browser.locator(".dev-usage")).toBeVisible();
-  await screen.getByRole("button", "View rules").tap();
+  await screen.getByRole("link", "Scoring rules").tap();
   await browser.locator(".settings-panel input[type=file]").setInputFiles(["samples/developer-usage-sample.json"]);
   await expect(browser.locator(".settings-panel__error")).toContainText("Import failed");
   await screen.getByLabel("Code Quality Grades row 1 label").fill("Excellent");
@@ -144,7 +172,7 @@ test("shared editing requires Worker acceptance and keeps usage out of public se
   const saved = await browser.evaluate(async () => (await fetch(window.testApi + "/config")).json());
   expect(saved.codeQualityOptions[0].label).toBe("Excellent");
   expect(saved).not.toHaveProperty("usage");
-  await screen.getByRole("button", "Lock editing").tap();
+  await screen.getByRole("button", "Sign out").tap();
   await expect(browser.locator(".dev-usage")).toHaveCount(0);
   expect(await browser.evaluate(() => localStorage.getItem("devEvalAdmin.v1"))).toBeNull();
 });
@@ -153,7 +181,7 @@ test("throttled authentication never opens private panels", async ({ app, screen
   await browser.route("**/rh", route => route.fulfill({ status: 429, json: {} }));
   await openShared({ app, screen, browser });
   await screen.getByPlaceholder("Passkey").fill(secrets.get("passkey"));
-  await screen.getByRole("button", "Unlock").tap();
+  await screen.getByRole("button", "Sign in").tap();
   await expect(screen.getByRole("alert")).toContainText("Too many requests");
   await expect(browser.locator(".dev-usage")).toHaveCount(0);
 });
@@ -161,12 +189,44 @@ test("throttled authentication never opens private panels", async ({ app, screen
 test("conflicting saves preserve local edits and report stale settings", async ({ app, screen, browser }) => {
   await openShared({ app, screen, browser });
   await screen.getByPlaceholder("Passkey").fill(secrets.get("passkey"));
-  await screen.getByRole("button", "Unlock").tap();
-  await expect(browser.locator(".dev-usage")).toBeVisible();
+  await screen.getByRole("button", "Sign in").tap();
+  await screen.getByRole("link", "Scoring rules").tap();
   await browser.route("**/config", route => route.fulfill({ status: 412, json: {} }));
-  await screen.getByRole("button", "View rules").tap();
   const label = screen.getByLabel("Code Quality Grades row 1 label");
   await label.fill("Local draft");
   await expect(browser.locator(".sync-indicator")).toContainText("Shared settings changed");
   await expect(label).toHaveValue("Local draft");
+});
+
+test("revoked access returns the console to sign in", async ({ app, screen, browser }) => {
+  await openShared({ app, screen, browser });
+  await screen.getByPlaceholder("Passkey").fill(secrets.get("passkey"));
+  await screen.getByRole("button", "Sign in").tap();
+  await expect(screen.getByLabel("Search developers")).toBeVisible();
+  await browser.route("**/developers", route => route.fulfill({ status: 401, json: {} }));
+  await screen.getByRole("button", "Refresh").tap();
+  await expect(screen.getByRole("heading", "Admin sign in")).toBeVisible();
+  await expect(browser.locator("#developers, .admin-nav")).toHaveCount(0);
+});
+
+test("console routes gate all private tools and sign out removes access", async ({app, screen, browser}) => {
+  await browser.addInitScript(() => { if (location.protocol === "http:") window.testApi = "/api/" + crypto.randomUUID(); });
+  await app.open("/#admin/reports");
+  await expect(screen.getByRole("heading", "Admin sign in")).toBeVisible();
+  const privateTools = browser.locator("#developers, .settings-panel, .dev-usage, .bulk-io, .history, .holiday-manager, .admin-nav");
+  await expect(privateTools).toHaveCount(0);
+  await screen.getByPlaceholder("Passkey").fill(secrets.get("passkey"));
+  await screen.getByRole("button", "Sign in").tap();
+  await expect(screen.getByRole("heading", "Report archive")).toBeVisible();
+  await screen.getByRole("link", "Holiday calendar").tap();
+  await expect(browser.locator(".holiday-manager")).toBeVisible();
+  await screen.getByRole("link", "Import & export").tap();
+  await expect(browser.locator(".bulk-io")).toBeVisible();
+  await screen.getByRole("button", "Sign out").tap();
+  await expect(screen.getByRole("link", "Admin sign in")).toBeVisible();
+  await expect(privateTools).toHaveCount(0);
+  await expect(screen.getByRole("tab", "Admin")).toHaveCount(0);
+  await browser.evaluate(() => { location.hash = "admin/usage"; });
+  await expect(screen.getByRole("heading", "Admin sign in")).toBeVisible();
+  await expect(privateTools).toHaveCount(0);
 });

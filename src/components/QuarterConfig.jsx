@@ -1,15 +1,16 @@
 import { useState } from "react";
 import { formatDate, fyQuarterOptions } from "../utils.js";
+import { isPositiveNumber } from "../scoring.js";
 
 const QUARTER_OPTIONS = fyQuarterOptions(2026, 6); // FY2026-27 → FY2031-32
 
 export function QuarterConfig({
-  quarterStart, quarterEnd, quarterBase, dailyCapacity, quarterLabel,
+  quarterStart, quarterEnd, quarterBase, dailyCapacity, quarterLabel, scoringError,
   quarterLocked, totalWorkingDays, dailyRate, sprintCount,
   holidays = [], attempted,
   onChangeStart, onChangeEnd, onChangeBase, onChangeCapacity, onChangeQuarterLabel, onInvalidAttempt, onToggleLock,
 }) {
-  const canLock = quarterStart && quarterEnd && quarterLabel && quarterBase > 0 && dailyCapacity > 0;
+  const canLock = quarterStart && quarterEnd && quarterLabel && !scoringError;
 
   // Required-field red is shown only after the field is touched or a lock/export was
   // attempted — never on an untouched field at load.
@@ -26,6 +27,7 @@ export function QuarterConfig({
   // Cross-field data conflicts (always worth showing once they occur). Missing required
   // fields are handled by the per-field red state, not this list.
   const issues = [];
+  if (scoringError) issues.push(scoringError);
   if (quarterStart && quarterEnd && quarterStart > quarterEnd) {
     issues.push("Evaluation start date is after the end date.");
   }
@@ -98,7 +100,7 @@ export function QuarterConfig({
             id="quarterBase" required
             value={quarterBase}
             disabled={quarterLocked}
-            className={`input${lockedCls}${invCls("base", !(quarterBase > 0))}`}
+            className={`input${lockedCls}${invCls("base", !isPositiveNumber(quarterBase))}`}
             onBlur={() => touch("base")}
             onChange={e => onChangeBase(parseFloat(e.target.value) || 0)}
           />
@@ -110,7 +112,7 @@ export function QuarterConfig({
             id="dailyCapacity" required
             value={dailyCapacity}
             disabled={quarterLocked}
-            className={`input${lockedCls}${invCls("capacity", !(dailyCapacity > 0))}`}
+            className={`input${lockedCls}${invCls("capacity", !isPositiveNumber(dailyCapacity))}`}
             onBlur={() => touch("capacity")}
             onChange={e => onChangeCapacity(parseFloat(e.target.value) || 0)}
           />

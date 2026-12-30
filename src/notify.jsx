@@ -61,6 +61,7 @@ export function NotificationProvider({ children }) {
     warning: (msg, opts) => notify("warning", msg, opts),
     info: (msg, opts) => notify("info", msg, opts),
     dismiss,
+    clear: () => setItems([]),
   }), [notify, dismiss]);
 
   return (

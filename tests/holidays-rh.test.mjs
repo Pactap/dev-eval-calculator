@@ -226,7 +226,41 @@ test("developer usage round-trip canonicalizes employee id (uppercase) and rebui
   assert.equal(back.pt1042["2026"].empId, "PT1042"); // stored canonical regardless of entered form
 });
 
+test("usage backups keep sprint context and legacy keys without inventing employee IDs", () => {
+  const date = "2026-03-06";
+  const context = { sprintName: "Sprint 3", quarterLabel: "Q1 2026" };
+  const out = exportDeveloperUsage({
+    pt1042: { 2026: { date, empId: " pt-1042 ", ...context, privateNote: "omit" } },
+    "jordan rivera": { 2026: { date, empId: "", label: "Holi", ...context } },
+  });
+  assert.equal(out.usage.find(row => row.devKey === "jordan rivera").employeeId, undefined);
+  assert.equal(JSON.stringify(out).includes("privateNote"), false);
+  const back = importDeveloperUsage(JSON.parse(JSON.stringify(out)));
+  assert.deepEqual(back.pt1042[2026], { date, empId: "PT1042", name: "", ...context });
+  assert.deepEqual(back["jordan rivera"][2026], { date, name: "Holi", ...context });
+  assert.deepEqual(exportDeveloperUsage(back), out);
+  for (const parse of [importCompanyHolidays, importRestrictedPool]) assert.throws(() => parse(out.usage));
+});
+
+test("usage imports validate context and legacy keys while accepting old ID aliases", () => {
+  const date = "2026-03-06";
+  for (const id of [{ empId: "pt 1" }, { id: "PT-1" }]) {
+    const ledger = importDeveloperUsage([{ date, ...id, label: "Holi" }]);
+    assert.deepEqual(ledger.pt1[2026], { date, empId: "PT1", name: "Holi" });
+  }
+  for (const row of [
+    { employeeId: "PT1", sprintName: {} }, { employeeId: "PT1", quarterLabel: 2 },
+    { devKey: " " }, { devKey: "x".repeat(257) }, { employeeId: {} },
+    { employeeId: 1 }, { employeeId: "Aα1" }, { employeeId: "A1", devKey: "legacy" },
+  ]) assert.throws(() => importDeveloperUsage([{ date, ...row }]), /Row 1/);
+  const legacy = importDeveloperUsage([{ date, devKey: "__proto__" }]);
+  assert.equal(Object.hasOwn(legacy, "__proto__"), true);
+  assert.equal(Object.prototype[2026], undefined);
+});
+
 test("importDeveloperUsage enforces one restricted holiday per developer per year", () => {
+  const entry = { employeeId: "PT-1", date: "2026-03-06", sprintName: "First" };
+  assert.throws(() => importDeveloperUsage([entry, { ...entry, employeeId: "PT1", sprintName: "Second" }]), /Row 2/);
   assert.throws(() => importDeveloperUsage({ usage: [
     { employeeId: "PT-1", date: "2026-03-06", name: "Holi" },
     { employeeId: "pt-1", date: "2026-06-05", name: "Raksha Bandhan" }, // same dev (normalized), same year

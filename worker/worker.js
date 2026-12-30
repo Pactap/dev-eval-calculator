@@ -1,15 +1,18 @@
 import { validateConfig } from "../src/configValidation.js";
 import { isISODate } from "../src/utils.js";
 import { createAuthority, DOCUMENT_LIMIT, forward } from "./storage.js";
+import { readDevelopers, updateDirectory, validateClaim, validateUsageImport } from "./directory.js";
+import { archive, ARCHIVE_LIMIT } from "./archive.js";
 
 const CLAIM_LIMIT = 16 * 1024;
 const encoder = new TextEncoder();
 const routes = new Map([
   ["/config", ["GET", "PUT"]],
+  ["/developers", ["GET", "POST"]],
   ["/rh", ["GET", "PUT"]],
   ["/rh/claim", ["POST"]],
   ["/rh/release", ["POST"]],
-  ["/reports/register", ["POST"]],
+  ["/archive", ["POST"]],
   ["/reports/verify", ["POST"]],
 ]);
 
@@ -39,6 +42,13 @@ function matchesPasskey(input, secret) {
   return diff === 0;
 }
 
+function reportDigest(body) {
+  let data;
+  try { data = JSON.parse(body); } catch { return null; }
+  return isObject(data) && Object.keys(data).length === 1 &&
+    typeof data.sha256 === "string" && /^[a-f0-9]{64}$/.test(data.sha256) ? data.sha256 : null;
+}
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
@@ -50,7 +60,7 @@ export default {
       "X-Content-Type-Options": "nosniff",
       "Vary": "Origin",
     });
-    const error = (status, message) => new Response(JSON.stringify({ error: message }), { status, headers });
+    const error = (status, message) => Response.json(pathname === "/archive" ? { message } : { error: message }, { status, headers });
     const origin = request.headers.get("Origin");
     if (origin !== null) {
       const allowed = (env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim());
@@ -85,11 +95,13 @@ export default {
         if (type !== "application/json" || request.headers.has("Content-Encoding")) {
           return error(415, "Expected uncompressed application/json");
         }
-        const limit = pathname.startsWith("/reports/") ? 128 : method === "POST" ? CLAIM_LIMIT : DOCUMENT_LIMIT;
+        const limit = pathname === "/archive" ? ARCHIVE_LIMIT : verifying ? 128 : method === "POST" ? CLAIM_LIMIT : DOCUMENT_LIMIT;
         try { body = await readBody(request, limit); }
         catch { return error(400, "Invalid body"); }
         if (body === null) return error(413, "Body too large");
       }
+      // During rollout, the object may still run the previous request contract.
+      if (verifying && !reportDigest(body)) return error(400, "Expected a SHA-256 fingerprint");
       // Forward only a bounded body and precondition. Credentials stop here.
       const etag = request.headers.get("If-Match");
       if (method === "PUT" && !etag) return error(428, "If-Match required");
@@ -97,6 +109,11 @@ export default {
         method, body, headers: etag ? { "If-Match": etag } : {},
       });
       const response = await forward(internal, env);
+      if (verifying) {
+        const result = response.ok ? await response.json() : null;
+        if (typeof result?.verified !== "boolean") return error(503, "Report registry unavailable");
+        return new Response(JSON.stringify({ verified: result.verified }), { headers });
+      }
       if (response.headers.has("ETag")) headers.set("ETag", response.headers.get("ETag"));
       return new Response(response.body, { status: response.status, headers });
     } catch {
@@ -129,15 +146,15 @@ function reply(data, status = 200, etag) {
 
 async function handleRequest(request, env, store) {
   const { pathname } = new URL(request.url);
-  if (pathname === "/reports/register" || pathname === "/reports/verify") {
-    const data = await request.json().catch(() => null);
-    if (!isObject(data) || Object.keys(data).length !== 1 ||
-        typeof data.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(data.sha256)) {
-      return reply({ error: "Expected a SHA-256 fingerprint" }, 400);
-    }
-    const verified = await store.report(data.sha256, pathname === "/reports/register");
+  if (!routes.get(pathname)?.includes(request.method)) return reply({ error: "Unknown operation" }, 404);
+  if (pathname === "/reports/verify") {
+    const digest = reportDigest(await request.text());
+    if (!digest) return reply({ error: "Expected a SHA-256 fingerprint" }, 400);
+    const verified = await store.report(digest);
     return reply({ verified });
   }
+  const directory = pathname === "/developers";
+  if (directory && request.method === "GET") return reply({ developers: await readDevelopers(store) });
   const settings = pathname === "/config";
   const key = settings ? "scoring" : "rhLedger";
   const validate = settings ? validSettings : validLedger;
@@ -145,19 +162,30 @@ async function handleRequest(request, env, store) {
   if (request.method === "GET") return reply(settings ? value : { ok: true, ledger: value }, 200, etag);
 
   let data;
-  try { data = await request.json(); } catch { return reply({ error: "Invalid JSON" }, 400); }
+  try { data = await request.json(); } catch { return reply({ message: "Invalid JSON" }, 400); }
+  if (directory) return updateDirectory(store, data, value, etag);
+  if (pathname === "/archive") return archive(store, data, value);
   if (request.method === "PUT") {
     if (request.headers.get("If-Match") !== etag) return reply({ error: "Document changed" }, 412);
     if (!validate(data)) return reply({ error: "Invalid document" }, 400);
+    if (!settings) {
+      const issue = await validateUsageImport(store, value, data);
+      if (issue) return issue;
+    }
     const next = await store.write(key, data);
     return reply(settings ? { ok: true } : { ok: true, ledger: data }, 200, next);
   }
 
   const claiming = pathname === "/rh/claim";
+  if (!claiming && pathname !== "/rh/release") return reply({ error: "Unknown operation" }, 404);
   if (!validKey(data?.devKey) || !validYear(data.year) || (claiming && !validEntry(data.entry, data.year))) {
     return reply({ error: "Invalid holiday request" }, 400);
   }
   const { devKey, year } = data;
+  if (claiming) {
+    const issue = await validateClaim(store, data);
+    if (issue) return issue;
+  }
   const old = claiming ? data.previous : data;
   const ledger = value;
   if (old !== undefined) {
@@ -191,5 +219,8 @@ async function handleRequest(request, env, store) {
 
 export const SharedState = createAuthority(async (...args) => {
   try { return await handleRequest(...args); }
-  catch { return reply({ error: "Storage unavailable" }, 503); }
+  catch {
+    return reply(new URL(args[0].url).pathname === "/archive"
+      ? { message: "Archive unavailable. Please retry." } : { error: "Storage unavailable" }, 503);
+  }
 });

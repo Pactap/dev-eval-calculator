@@ -39,6 +39,11 @@ export function normalizeEmpId(v) {
   return String(v || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+export function isValidEmpId(value) {
+  return typeof value === "string" && value.length <= 256 &&
+    /^[A-Za-z0-9 -]+$/.test(value) && !!normalizeEmpId(value);
+}
+
 /**
  * Canonical display form of an Employee ID: the normalized key, upper-cased, so
  * every entered variant ("abs 100", "aBs-100", "Abs100") shows as "ABS100". "" if

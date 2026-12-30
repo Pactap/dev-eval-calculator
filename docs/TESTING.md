@@ -16,16 +16,22 @@ The first browser run may download Chromium. The runner starts Vite on a free lo
 
 1. Set Sprint 001 to 7 and add a nickname before locking the period. Check 007–012 for the default six drafts. Verify that duplicate numbers and sequences beyond 999 leave inputs intact. Check that Tickets Assigned comes first under Efficiency.
 2. Mix locked and open rows, a date range crossing the quarter boundary and a sprint ending today in India. Check that only fully elapsed, in-period locked rows with productive days appear in the provisional PDF. Check that partial and zero-base locks stay excluded after editing the dates until recalculated. Verify the totals, charts, first and last included sprint numbers and IST generation date.
-3. Export with Admin locked and unlocked. Check the original signed file with **Reports → Verify PDF** after locking Admin. An unsigned file and a changed copy must fail verification. Simulate a registration failure and confirm no signed file downloads.
-4. Verify that report requests contain only a SHA-256 fingerprint and that registration needs Admin access. Check that public verification returns no keys or signatures. Local signatures should verify only in the originating browser profile.
+3. Choose General user and Admin with editing locked and unlocked. Check that each Admin export asks for a passkey, checks the selected developer and saves before downloading. Check the original signed file with **Reports → Verify PDF** after locking Admin. An unsigned file and a changed copy must fail verification. Simulate an archive failure and confirm no signed file downloads.
+4. Verify that public verification requests contain only a SHA-256 fingerprint and that directory and archive requests require Admin access. Check duplicate retries against the original bytes, changed versions, stale decisions and withdrawals. Check that public verification returns no keys or signatures. Local signatures should verify only in the originating browser profile.
 
 5. Check all seven chart titles and the corresponding empty states. Switch between Analytics and Reports and verify the selection persists. Check that draft feedback stays out of provisional exports, and change the Employee ID to confirm that feedback is isolated. Verify the signed shared PDF QR code points only to the original site’s verifier and opens the file picker.
 
 ## Shared-mode checks
 
-Use synthetic records. Verify that an incorrect shared passkey leaves Admin locked and that unlocking with the fixture passkey reads usage without uploading local settings or records. Test local passphrase setup separately. Reject usage exports and unexpected nested fields at both public configuration entry points.
+Use synthetic records. Open `#admin/reports` while signed out. Check that only sign-in appears. Sign in, visit the calendar and import sections, sign out and revisit a private link. Verify that an incorrect shared passkey leaves Admin locked and that unlocking with the fixture passkey reads usage without uploading local settings or records. Test local passphrase setup separately. Reject usage exports and unexpected nested fields at both public configuration entry points.
 
 For concurrent edits, fetch the same document twice, save one change and verify that replacing it with the earlier ETag fails. Check that missing `If-Match` headers, disallowed browser origins, oversized requests and rate-limited requests cannot change stored data. See [Security](../SECURITY.md) and the [Worker rollout guide](../worker/README.md).
+
+## Reporting release checks
+
+Run `npm run check:release` before publishing Pages. It requires a configured `origin` and network access for the published version comparison. The check reads the existing Pages revision and requires a newer version, current release notes and a matching build manifest. It never publishes files. For an independent concurrency comparison run `npm run test:e2e -- --workers 3 --retries 0` and then `npm run test:e2e -- --workers 1 --retries 0`. Preserve the first result before starting the second.
+
+Confirm the footer, current Framework entry and both PDF modes show the release number. Check that invalid base or capacity and double-counted productive dates block affected exports. A shared endpoint belongs to the earlier sprint. Check locked and skipped numbers, chart gaps on zero closures, and a usage export/import round trip with sprint and quarter labels.
 
 ## Issues reproduced during 4.10.0 testing
 

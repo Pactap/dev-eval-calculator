@@ -7,7 +7,7 @@ import {
   BarElement, LineElement, PointElement, ArcElement, Filler, Tooltip, Legend,
 } from "chart.js";
 import { sanitizePdfText as A, countWeekends, isWeekend, addDaysISO, istDate, sprintDigits } from "./utils.js";
-import { summarizeAvailability } from "./availability.js";
+import { sprintCompanyHolidays, summarizeAvailability } from "./availability.js";
 import { reportCharts } from "./analyticsCharts.js";
 import { APP_VERSION } from "./version.js";
 
@@ -32,7 +32,7 @@ const MARGIN = { top: 101, bottom: 60, left: 36, right: 36 };
 
 /* ---- Formatting helpers ---- */
 export function reportFileName(sprints, devName, stamp, provisional = false) {
-  const name = devName ? A(devName).replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "") : "";
+  const name = devName ? A(devName).replace(/[^A-Za-z0-9]+/g, "-").slice(0, 100).replace(/^-+|-+$/g, "") : "";
   const first = sprintDigits(sprints[0].number);
   const last = sprintDigits(sprints.at(-1).number);
   const range = sprints.length === 1 ? `Sprint-${first}` : `Sprints-${first}-${last}`;
@@ -61,7 +61,7 @@ export function generateQuarterlyReportPDF(data) {
     quarterStart, quarterEnd, quarterBase, dailyCapacity, holidays = [],
     holidayNames = {}, restrictedHolidayPool = [],
     totalWorkingDays, dailyRate, config, sprints, sprintResults, summary,
-    reportMeta = {}, generatedAt, provisional, signed, shared,
+    reportMeta = {}, generatedAt, provisional, signed, shared, individual, eligibleTotal = totalWorkingDays,
   } = data;
 
   const doc = new jsPDF({ unit: "pt", format: "a4", compress: true });
@@ -73,7 +73,10 @@ export function generateQuarterlyReportPDF(data) {
   }) + " IST";
 
   const periodLabel = `${fmtDate(quarterStart)}  -  ${fmtDate(quarterEnd)}`;
-  const meta = reportMeta || {};
+  const meta = { ...reportMeta };
+  // The built-in PDF typeface cannot represent every script. Keep the name in the original script.
+  const rasterName = /[^\u0000-\u00ff]/.test(meta.devName || "") && typeof document !== "undefined";
+  if (rasterName) meta.devName = "";
 
   const locked = sprints.filter(s => s.locked).length;
   const open = sprints.length - locked;
@@ -81,12 +84,26 @@ export function generateQuarterlyReportPDF(data) {
     (open ? ` + ${open} open draft${open === 1 ? "" : "s"}` : "");
   const range = sprints.length === 1 ? `Sprint ${sprintDigits(sprints[0].number)}`
     : `Sprints ${sprintDigits(sprints[0].number)}-${sprintDigits(sprints.at(-1).number)}`;
-  const type = provisional ? "Provisional" : "Full";
+  const type = individual ? "Provisional sprint" : provisional ? "Provisional" : "Full";
 
   heading(doc, `${type} performance report`, MARGIN.top + 9, 21);
   const subject = [meta.devName, meta.empId, periodLabel, range].filter(Boolean).join("   |   ");
   doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(...MUTED);
-  doc.text(clip(doc, subject, contentW), MARGIN.left, MARGIN.top + 31);
+  let nameWidth = 0;
+  if (rasterName) {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    ctx.font = "40px sans-serif";
+    canvas.width = Math.ceil(ctx.measureText(reportMeta.devName).width) + 10;
+    canvas.height = 74;
+    ctx.font = "40px sans-serif";
+    ctx.fillStyle = "#24344e";
+    ctx.fillText(reportMeta.devName, 3, 49);
+    nameWidth = Math.min(canvas.width / 4, contentW * 0.42);
+    doc.addImage(canvas, "PNG", MARGIN.left, MARGIN.top + 19, nameWidth, 18.5);
+    nameWidth += 10;
+  }
+  doc.text(clip(doc, subject, contentW - nameWidth), MARGIN.left + nameWidth, MARGIN.top + 31);
   scoreCallout(doc, data, scope, contentW);
   sprintComparison(doc, data, contentW, `${locked} locked` + (open ? `  |  ${open} open` : ""));
   addAnalyticsPages(doc, data, contentW, `${type} evaluation   |   ${scope}   |   ${range}`);
@@ -95,7 +112,7 @@ export function generateQuarterlyReportPDF(data) {
   doc.addPage();
   let y = sectionTitle(doc, "Appendix - Report Summary", MARGIN.top);
   const identity = [
-    ["Developer", dash(meta.devName), "Employee ID", dash(meta.empId)],
+    ["Developer", rasterName ? "See page 1" : dash(meta.devName), "Employee ID", dash(meta.empId)],
     ["Financial Quarter", dash(meta.quarterLabel), "Date of joining", meta.doj ? fmtDate(meta.doj) : "-"],
     ["Evaluation period", periodLabel, "Generated", A(genLabel)],
   ];
@@ -113,8 +130,8 @@ export function generateQuarterlyReportPDF(data) {
     ["Quarter end", fmtDate(quarterEnd), "Daily capacity", `${dailyCapacity} hrs/day`],
     ["Work week", "Mon-Fri (Sat/Sun excluded)", "Productive days", `${totalWorkingDays}`],
     ["Sprints evaluated", `${sprints.length}`, "Daily rate", n4(dailyRate)],
-    ["Days used", `${summary.tw} / ${totalWorkingDays}`, "Included base", n2(summary.tb)],
-    ["Quarter hours", `${(totalWorkingDays * dailyCapacity).toFixed(0)} hrs`, provisional ? "Sprint holidays" : "Holidays", holidayText],
+    ["Days used", `${summary.tw} / ${eligibleTotal}`, "Included base", n2(summary.tb)],
+    ["Eligible hours", `${(eligibleTotal * dailyCapacity).toFixed(0)} hrs`, provisional ? "Sprint holidays" : "Holidays", holidayText],
   ];
   keyValueTable(doc, y, contentW, params);
   y = doc.lastAutoTable.finalY + 26;
@@ -218,7 +235,7 @@ export function generateQuarterlyReportPDF(data) {
     // holidays + restricted holiday) — the same breakdown shown in the workspace.
     const effStart = s.sharesStartBoundary ? addDaysISO(s.startDate, 1) : s.startDate;
     if (s.startDate && s.endDate) {
-      const sprintHols = (holidays || []).filter(d => d >= effStart && d <= s.endDate).sort();
+      const sprintHols = sprintCompanyHolidays(s, holidays).sort();
       const parts = [`Weekends ${countWeekends(effStart, s.endDate)}`];
       if (sprintHols.length) {
         parts.push(`Company: ${sprintHols.map(d => `${holidayNames[d] || "Holiday"} ${fmtDate(d)}${isWeekend(d) ? " (wknd)" : ""}`).join(", ")}`);
@@ -242,7 +259,7 @@ export function generateQuarterlyReportPDF(data) {
         ["Planned Hours", n2(r.phA), `${pct(r.phPct)} -> ${r.phB.label}`, mult(r.phM), n2(r.phAch)],
         ["Code Quality", n2(r.cqA), r.cqO.label, mult(r.cqM), n2(r.cqAch)],
         ["Efficiency", n2(r.effA), r.noAssigned ? "no tickets" : `${pct(r.effPct)} -> ${r.effB.label}`, mult(r.effM), n2(r.effAch)],
-        ["Issue Persistence", n2(r.ipA), `${r.zeroClosed ? "zero closed" : pct(r.ipPct)} -> ${r.ipB.label}`, mult(r.ipM), n2(r.ipAch)],
+        ["Issue Persistence", n2(r.ipA), `${r.zeroClosed ? "No closed tickets" : pct(r.ipPct)} -> ${r.ipB.label}`, mult(r.ipM), n2(r.ipAch)],
       ]),
       foot: [["Sprint total", "", "", "", n2(r.total)]],
       ...tableTheme(),
@@ -613,7 +630,7 @@ function paintChrome(doc, { genLabel, meta = {}, status, provisional }) {
     // Show the developer/employee on the running header when provided.
     const headerRight = meta.devName
       ? `${A(meta.devName)}${meta.empId ? `  |  ${A(meta.empId)}` : ""}`
-      : "Developer Sprint Evaluation";
+      : meta.empId ? A(meta.empId) : "Developer Sprint Evaluation";
     doc.text(clip(doc, headerRight, pageW - MARGIN.left - MARGIN.right - 190), MARGIN.left + 36, hy + 8);
 
     doc.setFontSize(8);

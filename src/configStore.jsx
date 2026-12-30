@@ -10,7 +10,7 @@ const STORAGE_KEY = "devEvalConfig.v1";
 const CONFIG_API = (import.meta.env.VITE_CONFIG_API || "").replace(/\/$/, "");
 const ConfigContext = createContext(null);
 
-async function api(path, { method = "GET", key, body, etag } = {}) {
+async function api(path, { method = "GET", key, body, etag, signal } = {}) {
   const url = new URL(CONFIG_API + path, window.location.origin);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.protocol !== "https:" && !(loopback && url.protocol === "http:")) {
@@ -18,7 +18,7 @@ async function api(path, { method = "GET", key, body, etag } = {}) {
   }
   if (method === "PUT" && !etag) throw new Error("Load the shared document before replacing it.");
   const response = await fetch(url, {
-    method, redirect: "error", cache: "no-store", credentials: "omit",
+    method, signal, redirect: "error", cache: "no-store", credentials: "omit",
     headers: {
       ...(key && { "X-Passkey": key }),
       ...(body && { "Content-Type": "application/json" }),
@@ -27,7 +27,7 @@ async function api(path, { method = "GET", key, body, etag } = {}) {
     body: JSON.stringify(body),
   });
   const revision = response.headers.get("ETag");
-  if (response.ok && !revision && !path.startsWith("/reports/")) throw new Error("Shared API did not supply a revision.");
+  if (response.ok && !revision && (path === "/config" || path.startsWith("/rh"))) throw new Error("Shared API did not supply a revision.");
   return { response, revision };
 }
 
@@ -44,7 +44,7 @@ export function ConfigProvider({ children }) {
   const notify = useNotify();
   const [config, setConfig] = useState(loadConfig);
   const [unlocked, setUnlocked] = useState(false);
-  const [rhLedger, setRhLedger] = useState(() => (CONFIG_API ? {} : loadLedger()));
+  const [rhLedger, setRhLedger] = useState({});
   const session = useRef(null);
   const configTag = useRef(null);
   const saves = useRef(Promise.resolve());
@@ -53,23 +53,53 @@ export function ConfigProvider({ children }) {
 
   const lock = useCallback(() => {
     session.current = null;
-    if (CONFIG_API) setRhLedger({});
+    notify.clear();
+    setRhLedger({});
     setUnlocked(false);
-  }, []);
+  }, [notify]);
 
-  const unlock = useCallback(async key => {
+  useEffect(() => {
+    window.addEventListener("pagehide", lock);
+    return () => window.removeEventListener("pagehide", lock);
+  }, [lock]);
+
+  // Pin requests to the session that rendered the action, including after PDF generation.
+  const current = session.current;
+  const adminRequest = useCallback(async (path, body) => {
+    if (!current || session.current !== current) throw new Error("Admin session ended.");
+    const { response } = await api(path, { method: body ? "POST" : "GET", key: current.key, body });
+    const result = await response.json().catch(() => null);
+    if (session.current !== current) throw new Error("Admin session ended.");
+    if (response.status === 401) {
+      lock();
+      throw new Error("Admin access expired. Sign in again.");
+    }
+    if (response.status === 429) throw new Error("Too many requests. Try again in a minute.");
+    if (!response.ok || !result) throw new Error(result?.message || result?.error || "Private storage unavailable. Please retry.");
+    if (result.ledger && result.ledgerTag) {
+      current.ledgerTag = result.ledgerTag;
+      setRhLedger(result.ledger);
+    }
+    return result;
+  }, [current, lock]);
+
+  const unlock = useCallback(async (key, signal) => {
+    const previous = session.current;
     if (CONFIG_API) {
       // Authorize before showing private panels. Never fall back to local access.
-      const { response, revision } = await api("/rh", { key });
+      const { response, revision } = await api("/rh", { key, signal });
       if (response.status === 401) return false;
       if (response.status === 429) throw new Error("Too many requests. Try again in a minute.");
       if (!response.ok) throw new Error("Could not verify access to the shared Worker.");
       const { ledger } = await response.json();
       if (!ledger || typeof ledger !== "object" || Array.isArray(ledger)) throw new Error("Invalid ledger.");
+      if (signal?.aborted || session.current !== previous) return false;
       session.current = { key, ledgerTag: revision };
       setRhLedger(ledger);
-    } else if (!await verifyLocalPasskey(key)) {
-      return false;
+    } else {
+      if (!await verifyLocalPasskey(key) || signal?.aborted || session.current !== previous) return false;
+      session.current = {};
+      setRhLedger(loadLedger());
     }
     setUnlocked(true);
     return true;
@@ -106,10 +136,16 @@ export function ConfigProvider({ children }) {
     setConfigSync("saving");
     const timer = setTimeout(() => {
       saves.current = saves.current.then(async () => {
-        if (cancelled) return;
+        if (cancelled || !session.current) return;
+        const auth = session.current;
         const { response, revision } = await api("/config", {
-          method: "PUT", key: session.current.key, body: config, etag: configTag.current,
+          method: "PUT", key: auth.key, body: config, etag: configTag.current,
         });
+        if (response.status === 401 && auth === session.current) {
+          lock();
+          notify.error("Admin access expired. Sign in again to sync settings.");
+          return;
+        }
         if (response.status === 412) {
           setConfigSync("conflict");
           notify.warning("Shared settings changed. Export your edits and evaluation before reloading.");
@@ -126,17 +162,16 @@ export function ConfigProvider({ children }) {
       });
     }, 1000);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [config, unlocked, notify]);
+  }, [config, unlocked, notify, lock]);
 
   const reportSignature = async (file, action) => {
     const registering = action === "register";
-    if (registering && !unlocked) throw new Error("Unlock Admin to sign reports.");
+    if (registering && !unlocked) throw new Error("Sign in as Admin to sign reports.");
     const sha256 = await fingerprint(file);
+    if (registering && (!current || current !== session.current)) throw new Error("Admin session ended.");
     if (!CONFIG_API) return localReport(sha256, registering);
-    const key = registering ? session.current?.key : undefined;
-    if (registering && !key) throw new Error("Unlock Admin to sign reports.");
-    const { response } = await api("/reports/" + action, { method: "POST", key, body: { sha256 } });
-    if (response.status === 401) throw new Error("Lock and unlock Admin with the current passkey.");
+    if (registering) throw new Error("Shared Admin reports must be archived.");
+    const { response } = await api("/reports/verify", { method: "POST", body: { sha256 } });
     if (response.status === 429) throw new Error("Too many requests. Try again in a minute.");
     if (!response.ok) throw new Error("The report registry is unavailable. Try again later.");
     const { verified } = await response.json();
@@ -151,52 +186,65 @@ export function ConfigProvider({ children }) {
 
   const writeRh = useCallback(async (path, body, method = "POST") => {
     const auth = session.current;
-    if (!auth) throw new Error("Unlock Admin to change restricted holidays.");
+    if (!auth) throw new Error("Sign in as Admin to change restricted holidays.");
     const { response, revision } = await api("/rh" + path, {
       method, body, key: auth.key, etag: method === "PUT" ? auth.ledgerTag : undefined,
     });
-    if (response.status === 412) throw new Error("Usage changed. Lock and unlock Admin, then reconcile your file.");
+    if (auth !== session.current) throw new Error("Admin session ended.");
+    if (response.status === 401) {
+      lock();
+      throw new Error("Admin access expired. Sign in again.");
+    }
+    if (response.status === 412) throw new Error("Usage changed. Sign out and sign in again, then reconcile your file.");
     const result = await response.json().catch(() => ({}));
     if (!response.ok || !result.ledger) {
       throw new Error(result.message || `Could not save restricted holiday usage (${response.status}).`);
     }
-    if (auth === session.current) {
-      auth.ledgerTag = revision;
-      setRhLedger(result.ledger);
-    }
-  }, []);
+    if (auth !== session.current) throw new Error("Admin session ended.");
+    auth.ledgerTag = revision;
+    setRhLedger(result.ledger);
+  }, [lock]);
 
-  const claimRh = useCallback(async (devKey, year, entry, previous) => {
-    if (CONFIG_API) return writeRh("/claim", { devKey, year, entry, previous });
+  const requireAdmin = useCallback(() => {
+    if (!current || current !== session.current) throw new Error("Sign in as Admin to make changes.");
+  }, [current]);
+
+  const claimRh = useCallback(async (devKey, year, entry, previous, developer) => {
+    requireAdmin();
+    if (CONFIG_API) return writeRh("/claim", { devKey, year, entry, previous,
+      developerId: developer?.id, developerRevision: developer?.revision });
     setRhLedger(recordRh(devKey, year, entry, previous));
-  }, [writeRh]);
+  }, [writeRh, requireAdmin]);
 
   const releaseRh = useCallback(async (devKey, year, date) => {
+    requireAdmin();
     if (CONFIG_API) return writeRh("/release", { devKey, year, date });
     setRhLedger(clearRh(devKey, year, date));
-  }, [writeRh]);
+  }, [writeRh, requireAdmin]);
 
   const replaceRhLedger = useCallback(async (ledger) => {
+    requireAdmin();
     if (CONFIG_API) return writeRh("", ledger, "PUT");
     saveLedger(ledger);
     setRhLedger(ledger);
-  }, [writeRh]);
+  }, [writeRh, requireAdmin]);
 
-  // With a server, recording an RH is a write and needs the passkey; local-only stays open.
-  const rhWritable = CONFIG_API ? unlocked : true;
+  const rhWritable = unlocked;
 
   // Every admin edit marks the config dirty so the auto-save effect persists it.
-  const reset = useCallback(() => { dirtyRef.current = true; setConfig(DEFAULT_CONFIG); }, []);
+  const reset = useCallback(() => { requireAdmin(); dirtyRef.current = true; setConfig(DEFAULT_CONFIG); }, [requireAdmin]);
 
   const updateWeights = useCallback((weights) => {
+    requireAdmin();
     dirtyRef.current = true;
     setConfig(c => ({ ...c, weights: { ...c.weights, ...weights } }));
-  }, []);
+  }, [requireAdmin]);
 
   const updateKey = useCallback((key, value) => {
+    requireAdmin();
     dirtyRef.current = true;
     setConfig(c => ({ ...c, [key]: value }));
-  }, []);
+  }, [requireAdmin]);
 
   const exportJson = useCallback(() => JSON.stringify(config), [config]);
 
@@ -208,9 +256,10 @@ export function ConfigProvider({ children }) {
       throw new Error("File is not valid JSON.");
     }
     const next = reviveConfig(parsed);
+    requireAdmin();
     dirtyRef.current = true;
     setConfig(next);
-  }, []);
+  }, [requireAdmin]);
 
   return (
     <ConfigContext.Provider value={{
@@ -218,7 +267,7 @@ export function ConfigProvider({ children }) {
       updateWeights, updateKey,
       exportJson, importJson,
       configApiEnabled: !!CONFIG_API, configSync, reportSignature,
-      unlocked, unlock, lock,
+      unlocked, unlock, lock, adminRequest, sessionActive: () => !!current && current === session.current,
       rhUsage, claimRh, releaseRh, rhWritable, rhLedger, replaceRhLedger,
     }}>
       {children}

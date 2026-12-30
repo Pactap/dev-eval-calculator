@@ -1,0 +1,30 @@
+.export-dialog {
+  margin: auto;
+  width: min(92vw, 29rem);
+  padding: clamp(18px, 4vw, 26px);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-lg);
+  overflow-wrap: anywhere;
+}
+
+.export-dialog::backdrop { background: rgb(15 23 42 / .45); }
+.export-dialog h2 { margin: 0; font-size: 20px; letter-spacing: var(--track-tight); }
+.export-dialog p, .export-dialog__role span {
+  display: block;
+  margin: 5px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.export-dialog #export-scope { margin-bottom: 18px; }
+.export-dialog [role="alert"] { margin-top: 12px; color: var(--negative); }
+.export-dialog .btn { min-height: 42px; font-size: 14px; }
+.export-dialog .btn:disabled { opacity: .65; cursor: not-allowed; }
+.export-dialog__role { width: 100%; padding: 14px 16px; text-align: left; color: var(--text-primary); }
+.export-dialog__role:hover { background: var(--accent-subtle); border-color: var(--accent); }
+.export-dialog__role + .export-dialog__role { margin-top: 10px; }
+.export-dialog .report-actions { margin-top: 20px; }
+.export-dialog .dev-picker { margin-top: 10px; }
+.export-dialog .dev-picker__menu { position: static; margin-top: 4px; }

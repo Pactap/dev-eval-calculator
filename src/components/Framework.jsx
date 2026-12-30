@@ -36,7 +36,7 @@ export function Framework() {
   const gradeRange = grades.length > 1 ? `${grades[0]} → ${grades[grades.length - 1]}` : (grades[0] || "the configured grades");
   const WORKFLOW = [
     ["Set the evaluation period", "Choose a financial quarter and enter the start date. The suggested end is 84 days later. Edit either date before locking. The dates determine scoring, and the quarter label identifies the report."],
-    ["Check capacity and time off", "The defaults are 90 points and 6 hours per productive day. Check the company calendar and optional holiday pool under Admin."],
+    ["Check capacity and time off", "The defaults are 90 points and 6 hours per productive day. Review the calendar totals under Active rules."],
     ["Lock the period", "Locking creates drafts every 14 days if there is just one open sprint with the default grade and no dates or work. You can set its number and nickname first. Unlocking keeps existing entries."],
     ["Number the sprints", "Start at Sprint 001 or enter one to three digits in the first card. Entering 7 gives Sprint 007, Sprint 008 and so on. Locked numbers stay fixed. Edit later numbers individually. Optional nicknames appear in the summary and PDF. Chart labels use sprint numbers."],
     ["Record the developer and work", "Enter Employee ID before recording time off. Enter hours, a grade and ticket counts for each sprint. Fill in Tickets Assigned before Tickets Marked Closed. Efficiency and Issue Persistence share the closed count."],
@@ -45,8 +45,8 @@ export function Framework() {
     ["Review the results", "Check the included base and score, then the seven charts. Growth compares the two most recent completed sprints as percentages of their bases. Consistency shows the range. The estimate applies the completed score-to-base ratio to the quarter base. Only completed sprints count towards the points still needed."],
     ["Add feedback", "Under Reports, review warnings and add optional observations and goals for the selected employee and report type. Notes clear on reload."],
     ["Sign and verify", configApiEnabled
-      ? "Anyone can export unsigned PDFs. Unlock Admin before export to sign either report. Scan the QR code or use Verify PDF and choose the original file to check its signature. Only its SHA-256 fingerprint goes to the Worker."
-      : "Anyone can export unsigned PDFs. Unlock Admin to sign either report locally. Verify PDF checks the signature only in this browser profile on this site. Clearing site data removes local signatures."],
+      ? "At export, choose General user for an unsigned copy or Admin to enter your passkey. Shared Admin exports save the signed file, scores and feedback to the selected developer’s private history. To verify a PDF, scan its QR code or choose Verify PDF. Verification sends only the file’s SHA-256 fingerprint."
+      : "At export, choose General user for an unsigned copy or Admin to sign with your local passphrase. Verify PDF checks the signature only in this browser profile on this site. Clearing site data removes local signatures."],
   ];
 
   // Worked examples are computed against the *live* config so the multipliers and
@@ -130,7 +130,7 @@ export function Framework() {
           years can show both dates in Availability. The day reduces sprint hours and base points
           while the quarter rate stays the same. Weekends and company holidays cannot be claimed.
           Clear the holiday first if a date edit would exclude it. Removing the sprint releases
-          its claim. If saving fails, check Developer usage in Admin before retrying.
+          its claim. If saving fails, check Holiday usage in the Admin console before retrying.
         </DefRow>
         <DefRow term="Four parameters">
           <div className="doc-params">
@@ -196,10 +196,10 @@ export function Framework() {
 
       <DocSection eyebrow="Admin" title="Rules and calendar data">
         <ul className="doc-list">
-          <li>Open View rules to inspect scoring. Unlock to edit weights, band bounds, labels, multipliers and grades. A blank upper bound leaves a band open-ended.</li>
-          <li>Import JSON under Evaluation Parameters reads a scoring configuration. Company holidays in this file must be YYYY-MM-DD strings. Use Bulk data for named holidays, the restricted pool and developer usage.</li>
+          <li>Sign in and open Scoring rules to edit weights, band bounds, labels, multipliers and grades. A blank upper bound leaves a band open-ended.</li>
+          <li>Import JSON under Evaluation Parameters reads a scoring configuration. Company holidays in this file must be YYYY-MM-DD strings. Use Import &amp; export for named holidays, the restricted pool and developer usage.</li>
           <li>Older configurations upgrade matching default labels and ranges once. Custom multipliers and renamed or re-ranged rows are preserved. Efficiency rows stay together if migrating only some would split a shared edge. Check the thresholds after importing custom rules.</li>
-          <li>Developer usage contains identifying information. Keep exports private and lock editing when finished.</li>
+          <li>Developer usage contains identifying information. Keep exports private and sign out when finished.</li>
         </ul>
       </DocSection>
 

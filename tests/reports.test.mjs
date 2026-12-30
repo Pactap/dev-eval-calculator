@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { sprintCompanyHolidays } from "../src/availability.js";
 import { completedSprints } from "../src/scoring.js";
 import { reportFileName } from "../src/pdfReport.js";
 import { fingerprint, signFingerprint, verifyFingerprint } from "../src/reportSignatures.js";
@@ -13,6 +14,12 @@ test("provisional reports select only fully elapsed, locked, in-period sprints w
   assert.deepEqual(select("2027-01-15"), []);
   assert.deepEqual(select("2027-01-16"), [row]);
   assert.deepEqual(select("2027-02-04"), [row, rows.at(-1)]);
+});
+
+test("report holidays respect locked exclusions, restricted leave and shared start days", () => {
+  const row = { startDate: "2027-03-01", endDate: "2027-03-15", sharesStartBoundary: true,
+    restrictedHoliday: "2027-03-10", sprintHolidays: ["2027-03-01", "2027-03-03", "2027-03-10", "2027-03-20"] };
+  assert.deepEqual(sprintCompanyHolidays(row, ["2027-03-05"]), ["2027-03-03"]);
 });
 
 test("filename uses report order and India date across midnight", () => {

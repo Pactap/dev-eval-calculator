@@ -40,3 +40,15 @@ test("dates without activity leave seven explanatory empty states", () => {
   assert.equal(charts.length, 7);
   assert.ok(charts.every(c => c.config === null && c.empty));
 });
+
+test("Issue Persistence has gaps only for zero closures, including in PDF charts", () => {
+  const results = [
+    { ...scored, closed: 5, ipPct: 100 },
+    { ...scored, closed: 0, zeroClosed: true, ipPct: 100 },
+    { ...scored, closed: 5, ipPct: 0 },
+  ];
+  for (const opts of [undefined, { animate: false, scale: 2 }]) {
+    const charts = reportCharts(results, [{ number: 1 }, { number: 2 }, { number: 3 }], false, opts);
+    assert.deepEqual(charts[4].config.data.datasets[2].data, [100, null, 0]);
+  }
+});

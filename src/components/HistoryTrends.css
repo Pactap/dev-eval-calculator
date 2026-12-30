@@ -1,0 +1,41 @@
+.trends {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.trends__filters { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.trends__filters label { max-width: 100%; }
+.trends__filters label:has(input) { align-self: center; }
+.trends__filters input { margin-right: 6px; }
+.trends__filters select { display: block; margin-top: 4px; }
+.trends__scroll { overflow-x: auto; }
+.trends table { width: 100%; border-collapse: collapse; }
+.trends th, .trends td {
+  padding: 10px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border-default);
+  white-space: nowrap;
+}
+.trends thead { background: var(--bg-elevated); }
+.trends tbody th { font: inherit; text-transform: none; letter-spacing: normal; color: inherit; }
+.trends small { display: block; font-size: 12px; }
+.trends td:last-child { white-space: normal; }
+.trends td .btn { margin: 2px; min-height: 28px; font-size: 12px; white-space: nowrap; }
+.trends__track {
+  position: relative;
+  margin-top: 6px;
+  min-width: 90px;
+  height: 8px;
+  background: var(--bg-overlay);
+  border-radius: 3px;
+}
+.trends__track span { position: absolute; height: 100%; border-radius: inherit; }
+.trends__track i { position: absolute; top: -3px; height: 14px; border-left: 1px solid var(--text-primary); }
+.trends__breakdown { white-space: normal; max-width: 30rem; }
+.trends__breakdown dl { margin: 8px 0; }
+.trends__breakdown dl div { display: flex; justify-content: space-between; gap: 12px; }
+.trends__breakdown dd { color: var(--text-primary); }
+.trends__breakdown p { margin-top: 6px; font-size: 12px; }

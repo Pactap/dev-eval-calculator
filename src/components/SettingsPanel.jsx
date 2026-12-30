@@ -207,10 +207,8 @@ function FormulaView() {
 }
 
 export function SettingsPanel() {
-  // Editing is gated by the central Unlock control in the Administration header;
-  // this panel just reflects `unlocked` (read-only rules vs. editors).
   const { config, updateWeights, updateKey, reset, exportJson, importJson, configApiEnabled, configSync, unlocked } = useConfig();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [importErr, setImportErr] = useState("");
   const fileInputRef = useRef(null);
 

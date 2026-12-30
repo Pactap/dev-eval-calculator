@@ -37,37 +37,42 @@ export function createAuthority(handleRequest) {
       return { value: record.value, etag: `"${record.revision}"` };
     }
 
-    async write(key, value) {
+    async write(key, value, related = {}) {
       const { storage } = this.ctx;
       const { revision } = await storage.get(key);
-      await storage.put(key, { value, revision: revision + 1 });
+      await storage.put({ ...related, [key]: { value, revision: revision + 1 } });
       return `"${revision + 1}"`;
     }
 
-    async report(digest, sign) {
+    async report(digest, archive) {
       const { storage } = this.ctx;
       const id = "pdf:" + digest;
       let signature = await storage.get(id);
-      if (!signature && !sign) return false;
+      if (!signature && !archive) return false;
       // workerd cannot persist CryptoKey objects. Keep the signing JWK inside this object.
       const algorithm = { name: "ECDSA", namedCurve: "P-256" };
       let publicKey = await storage.get("signing-public-v1");
+      if (signature && !publicKey) throw new Error("Incomplete report registry");
       if (!signature) {
         let key;
+        const jwk = await storage.get("signing-private-v1");
+        if (Boolean(jwk) !== Boolean(publicKey)) throw new Error("Incomplete report key pair");
         if (publicKey) {
-          const jwk = await storage.get("signing-private-v1");
           key = await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["sign"]);
         } else {
           const pair = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
           key = pair.privateKey;
           publicKey = await crypto.subtle.exportKey("jwk", pair.publicKey);
-          await storage.put("signing-private-v1", await crypto.subtle.exportKey("jwk", key));
-          await storage.put("signing-public-v1", publicKey);
+          archive["signing-private-v1"] = await crypto.subtle.exportKey("jwk", key);
+          archive["signing-public-v1"] = publicKey;
         }
         signature = await signFingerprint(digest, key);
-        await storage.put(id, signature);
+        archive[id] = signature;
       }
-      return verifyFingerprint(digest, signature, publicKey);
+      const verified = await verifyFingerprint(digest, signature, publicKey);
+      // One multi-key put commits the original, snapshot, index and signature together.
+      if (verified && archive) await storage.put(archive);
+      return verified;
     }
   };
 }

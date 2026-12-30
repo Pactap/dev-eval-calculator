@@ -24,6 +24,12 @@ function insights(sprints, overrides = {}) {
 const first = sprint(1); // 4.8 / 10
 const second = sprint(2, { workingDays: 10, completedHours: 60, closedTickets: 10 }); // 26.8 / 20
 
+test("the shared parameter caption explains gaps only for included sprints without closures", () => {
+  const zero = sprint(3, { closedTickets: 0 });
+  assert.match(insights([first, zero]).captions[4], /No closed tickets.*Issue Persistence.*worst band/);
+  assert.doesNotMatch(insights([first, sprint(4, { workingDays: 0, closedTickets: 0 })]).captions[4], /No closed tickets/);
+});
+
 test("growth compares shares of base and the estimate weights completed sprints by base", () => {
   const report = insights([first, second]);
   assert.match(report.growth, /86(\.0+)? percentage points/);

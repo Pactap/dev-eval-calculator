@@ -1,11 +1,20 @@
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { pdfText } from "./pdfText";
+import { APP_VERSION } from "../src/version.js";
 import { DEFAULT_CONFIG } from "../src/constants.js";
 
 test("verification links open the PDF picker without requiring an evaluation", async ({ app, browser }) => {
   await app.open("/#verify");
   await expect(browser.locator("#verify-file")).toBeVisible();
+});
+
+test("the footer and current Framework entry show this release", async ({ app, browser, screen }) => {
+  await app.open("/");
+  await expect(browser.locator(".app__footer")).toContainText("v" + APP_VERSION);
+  await screen.getByRole("tab", "Framework").tap();
+  await expect(browser.locator(".doc-version").first()).toContainText("v" + APP_VERSION);
+  await expect(browser.locator(".doc-version").first()).toContainText(/\bcurrent\b/i);
 });
 
 test("one day scores fractional hours and exact ticket band edges", async ({ app, browser, screen }) => {
@@ -67,10 +76,12 @@ test("numbered drafts retain nicknames through renumbering, locking and PDF expo
   await expect(numbers.first()).toBeDisabled();
   await expect(browser.locator(".sprint-card__nickname").first()).toBeDisabled();
   await screen.getByRole("button", "Reports").tap();
-  const pdf = await browser.waitForDownload(() => screen.getByRole("button", "Export PDF").tap());
+  await screen.getByRole("button", "Export PDF").tap();
+  const pdf = await browser.waitForDownload(() => screen.getByRole("button", "General user").tap(), { timeout: 45000 });
   const date = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Kolkata" });
   expect(pdf.suggestedFilename).toBe(`Dev-Eval-Report-Sprints-042-047-${date}.pdf`);
   const pages = pdfText(pdf.absolutePath);
+  expect(pages).toContain("Performance Evaluation Centre v" + APP_VERSION);
   expect(pages).toContain("Sprint 042 - Kickoff");
   expect(pages).toContain("Sprint 047 - Release");
 });
@@ -91,6 +102,47 @@ test("manual rows use the next number without losing work on invalid edits", asy
   await expect(numbers.nth(1)).toHaveValue("105");
   await numbers.last().fill("105");
   await expect(numbers.last()).toHaveValue("100");
+});
+
+test("an overlapping second sprint blocks locking and export until corrected", async ({ app, browser, screen }) => {
+  await app.open("/");
+  await screen.getByLabel("Employee ID *").fill("TEST101");
+  await screen.getByLabel("Evaluation Start Date *").fill("2026-06-01");
+  await screen.getByRole("button", "Add sprint").tap();
+  const dates = browser.locator("article input[type=date]");
+  for (const [i, date] of ["01", "05", "03", "10"].entries()) await dates.nth(i).fill("2026-06-" + date);
+  const lock = browser.locator(".sprint-grid article:nth-of-type(2) button").first();
+  await expect(lock).toBeDisabled();
+  await screen.getByRole("button", "Reports").tap();
+  await expect(browser.locator("#reports")).toContainText(/overlap/i);
+  await expect(screen.getByRole("button", "Export PDF")).toBeDisabled();
+  await dates.nth(2).fill("2026-06-05");
+  await expect(dates.first()).toHaveValue("2026-06-01");
+  await expect(lock).toBeEnabled();
+  await expect(screen.getByRole("button", "Export PDF")).toBeEnabled();
+});
+
+test("invalid capacity or base prevents full and provisional export with frozen work", async ({ app, browser, screen }) => {
+  await app.open("/");
+  await screen.getByLabel("Employee ID *").fill("TEST202");
+  await screen.getByLabel("Evaluation Start Date *").fill("2025-06-02");
+  const dates = browser.locator("article input[type=date]");
+  await dates.first().fill("2025-06-02");
+  await dates.last().fill("2025-06-06");
+  await screen.getByLabel("Completed").first().fill("20");
+  await browser.locator("article button").first().tap();
+  await screen.getByRole("button", "Reports").tap();
+  const pdf = screen.getByRole("button", "Export PDF");
+  for (const field of ["#quarterBase", "#dailyCapacity"]) {
+    await browser.locator(field).fill("0");
+    await expect(pdf).toBeDisabled();
+    await screen.getByRole("radio", "Provisional").tap();
+    await expect(pdf).toBeDisabled();
+    await browser.locator(field).fill(field === "#quarterBase" ? "90" : "6");
+    await expect(pdf).toBeEnabled();
+    await screen.getByRole("radio", "Full evaluation").tap();
+    await expect(pdf).toBeEnabled();
+  }
 });
 
 test("reversed sprint dates explain the issue and prevent lock", async ({ app, browser }) => {
@@ -145,7 +197,8 @@ test("downloaded PDF includes only company holidays in the evaluation", async ({
   await browser.locator("article input[type=date]").first().fill("2026-06-01");
   await browser.locator("article input[type=date]").last().fill("2026-06-05");
   await screen.getByRole("button", "Reports").tap();
-  const pdf = await browser.waitForDownload(() => screen.getByRole("button", "Export PDF").tap());
+  await screen.getByRole("button", "Export PDF").tap();
+  const pdf = await browser.waitForDownload(() => screen.getByRole("button", "General user").tap(), { timeout: 45000 });
   expect(pdf.suggestedFilename).toMatch(/^Dev-Eval-Report-Sprint-001-\d{4}-\d{2}-\d{2}\.pdf$/);
   const page = pdfText(pdf.absolutePath);
   expect(page).toContain("03 Jun 2026");

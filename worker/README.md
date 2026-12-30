@@ -1,6 +1,6 @@
 # Shared configuration, restricted holidays and report signatures
 
-The optional Cloudflare Worker uses one SQLite-backed Durable Object for public scoring configuration, private restricted-holiday usage and report signatures. Scores and PDFs stay in the browser.
+The optional Cloudflare Worker uses one SQLite-backed Durable Object for public scoring configuration, private restricted-holiday usage and report signatures. The same private object stores developer profiles, issued Admin PDFs, scores, decisions and feedback.
 
 ## Test locally
 
@@ -25,18 +25,21 @@ Use HTTPS and send `Content-Type: application/json` for POST and PUT. Each confi
 | `PUT /rh` | Admin | Replaces the full ledger. Requires `If-Match` and the developer-to-year map as the body. |
 | `POST /rh/claim` | Admin | Claims a date with `{ devKey, year, entry }`. Supply `previous` to move an existing claim. |
 | `POST /rh/release` | Admin | Releases the recorded date with `{ devKey, year, date }`. All three fields are required. |
-| `POST /reports/register` | Admin | Signs a PDF fingerprint or verifies the existing signature on a repeat request. |
+| `GET /developers`, `POST /developers` | Admin | List and maintain versioned profiles and resolve ID changes. |
+| `POST /archive` | Admin | Save, retrieve, approve, confirm and withdraw developer reports. |
 | `POST /reports/verify` | Public | Checks a fingerprint against the stored signature without creating a record. |
 
 ### Report signatures
 
-Both report endpoints accept only `{ "sha256": "<64 lowercase hexadecimal characters>" }` and return `{ "verified": true }` or `{ "verified": false }`. They use no document revision or ETag. Never send a PDF, filename or employee details. The client downloads a signed report only after successful verification. Unsigned exports bypass both endpoints.
+Public verification accepts only a lowercase SHA-256 digest in `{ "sha256": "…" }` and returns a boolean `verified`. No PDF or employee data belongs on that route. The old registration route is closed. New issuance uses authenticated `POST /archive` with the save action, employee key and revision, structured snapshot, filename and base64 PDF. Identical retries fetch the original. Changes require comparing the previous version and submitting the expected archive revision and a reason. The browser checks the returned file before download. General user exports bypass the archive.
 
-The first registration generates a separate ECDSA P-256 signing key pair in Durable Object storage. Preserve this object and its signature records across updates. Rotating `ADMIN_PASSKEY` leaves the signing keys intact. See [Security](../SECURITY.md#report-verification) for what verification establishes.
+The directory has a 1 MiB document limit. The Worker caps a PDF at 5 MiB, a snapshot at 256 KiB and the request at 7 MiB. Each person has a maximum of 500 reports, 8 MiB of snapshots including assembled results and a 512 KiB index budget on issuance. The decision index can grow to 1 MiB. The first limit reached stops issuance. Review usage before adoption, monitor capacity and plan a storage migration before reaching those limits. Files are private and have no automatic expiration.
+
+The first shared issuance generates a separate ECDSA P-256 signing key pair in Durable Object storage. Preserve this object and its signature records across updates. Rotating `ADMIN_PASSKEY` leaves the signing keys intact. See [Security](../SECURITY.md#report-verification) for what verification establishes.
 
 ### Access
 
-Send the shared Admin passkey in `X-Passkey` for protected requests. It grants access to all settings and the entire ledger. The browser verifies it through `GET /rh`. Local-only builds use a separate passphrase set up per browser profile.
+Send the shared Admin passkey in `X-Passkey` for protected requests. It grants access to all settings, usage records, developer profiles and reports. The browser verifies it through `GET /rh`. Local-only builds use a separate passphrase set up per browser profile.
 
 `ALLOWED_ORIGINS` is a comma-separated list of exact browser origins. The default is `https://pactap.github.io`. Include the scheme and any nonstandard port, and omit paths and trailing slashes. The Worker handles `OPTIONS` preflight. Clients without an `Origin` header can call the API and must authenticate for protected routes.
 
@@ -52,15 +55,19 @@ Successful configuration and holiday operations return the document's `ETag`. Co
 
 All successful `/rh` operations return `{ ok: true, ledger }`. The map inside `ledger` looks like `{ "test1": { "2026": { "date": "2026-06-01" } } }`. Export a private backup before any bulk replacement. The UI converts its import file to this map.
 
+**Developer Usage** backups use the version 1 `usage` array. Each row carries an `employeeId`, a `date`, the holiday `name` and, when recorded, the strings `sprintName` and `quarterLabel`. Import normalizes employee IDs and derives the year from the date. Records without an ID use their original `devKey` instead. This key can contain a person's name, so keep the backup private and preserve the exact key when merging records. Older files without sprint or quarter details still import.
+
 ### Moving or releasing a holiday
 
-Each developer can claim one date per calendar year. To change a date or move a claim across developers or years, send the original developer key, year and date in `previous` on the same claim request.
+Each developer can claim one date per calendar year. To change a claim within one developer’s history, send the original key, year and date in `previous`. Include the permanent ID and current revision from the directory. A move cannot change the person.
 
 ```json
 {
   "devKey": "test1",
   "year": "2026",
-  "entry": { "date": "2026-06-02" },
+  "developerId": "<directory-uuid>",
+  "developerRevision": 1,
+  "entry": { "empId": "TEST1", "date": "2026-06-02" },
   "previous": { "devKey": "test1", "year": "2026", "date": "2026-06-01" }
 }
 ```
@@ -84,6 +91,10 @@ The Worker checks the original date and the destination quota before saving the 
 
 ## Setup and migration
 
+**Personnel data rollout.** Review who holds the shared credential before enabling this version. It authorizes all directory, archive and decision operations. Confirm retention, access review, backup and alert ownership. Withdrawals keep the original. Prepare a coordinated frontend and Worker rollout because old clients cannot register new fingerprints. Public verification of historical signatures continues. Existing PDFs cannot be recovered from their hashes.
+
+Back up the complete object, including the ledger, directory, signing keys, signatures, files, snapshots and decision records. Rehearse recovery in isolation with synthetic records. Pause writes before restoration, reconcile intervening changes, then verify profile IDs, entitlement balances, stored file digests, approvals and public checks before resuming. A rollback to the previous Worker would allow fingerprint-only signing, so pause issuance during rollback.
+
 **Already using `SharedState`?** Keep the existing object and bindings. Deploy the Worker before publishing the frontend. Check that an unknown fingerprint returns `verified: false`, then use a synthetic Admin report to check signing and public verification. A changed copy should fail verification. No additional KV migration is needed. The steps below apply to a new installation or an upgrade from KV.
 
 Run Wrangler from `worker/` against the intended account and environment. For a new installation, create a dedicated KV namespace with `npx wrangler kv namespace create CONFIG`, set its ID in `wrangler.toml` and start at step 3. For an upgrade, keep the original `CONFIG` namespace.
@@ -98,3 +109,11 @@ Run Wrangler from `worker/` against the intended account and environment. For a 
 An empty server never triggers an automatic upload from the browser cache. To migrate local-only usage, open the original origin and profile and export **Admin → Bulk data → Developer Usage**. Reconcile it offline with a current shared backup by Employee ID and year. Import the complete merged dataset in shared mode.
 
 See the [security policy](../SECURITY.md) for privacy boundaries and access limitations.
+
+## Report registry continuity
+
+Roll out the compatible storage handler before publishing a client that needs a new operation. During a mixed rollout, clients should retry an unavailable registry later. Never fall back to an unsigned download labelled as signed. Keep the report-capable Worker from 791804e as the rollback baseline for this release. Avoid older versions that do not understand reports or write only to KV.
+
+Only an authorized Cloudflare operator should restore or rotate signing state. The Admin passkey is separate from the signing key. Rotate the passkey through the Worker secret without replacing the report keys. Preserve the entire object, including the v1 key pair, signature records, scoring rules, usage and revisions. A partial restore can break historical verification. The registry has no automatic expiry. Agree on a retention period and retain the corresponding verification keys before retiring any record.
+
+Before a recovery, pause writes, record the current recovery point and obtain approval for any changes that would be lost. Reconcile both documents and check an original synthetic signed PDF and a changed copy before resuming. Cloudflare's [SQLite point-in-time recovery](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) replaces the entire object in place. A local snapshot rehearsal cannot validate production point-in-time recovery.

@@ -7,12 +7,12 @@ import { ScoreTable } from "./ScoreTable.jsx";
 
 export function SprintCard({
   index, sprint, sprintWithWD, result, isLocked, exceedsQuarter,
-  quarterLocked, quarterStart, quarterEnd, dailyRate, restrictedHolidayPool = [], rhWritable = true, rhBusy = false, reversed,
-  onUpdate, onSetRestrictedHoliday, onToggleLock, onRemove, canRemove,
+  quarterLocked, quarterStart, quarterEnd, dailyRate, restrictedHolidayPool = [], rhWritable = false, rhBusy = false, reversed,
+  onUpdate, onSetRestrictedHoliday, onToggleLock, onRemove, canRemove, overlap, scoringError,
 }) {
-  const { config } = useConfig();
+  const { config, unlocked } = useConfig();
   const { weights, codeQualityOptions } = config;
-  const holidays = config.holidays || [];
+  const holidays = isLocked ? sprintWithWD.sprintHolidays : config.holidays || [];
   const holidayNames = config.holidayNames || {};
 
   const METRIC_CONFIGS = [
@@ -46,7 +46,7 @@ export function SprintCard({
   // days are fewer than the calendar span (weekends + company holidays + any RH).
   const hasDates = Boolean(s.startDate && s.endDate);
   const sprintCompanyHolidays = hasDates
-    ? holidays.filter(d => d >= rhEffMin && d <= s.endDate).sort()
+    ? holidays.filter(d => d >= rhEffMin && d <= s.endDate && d !== s.restrictedHoliday).sort()
     : [];
   const weekendDays = hasDates ? countWeekends(rhEffMin, s.endDate) : 0;
 
@@ -174,11 +174,12 @@ export function SprintCard({
           </div>
         </div>
         <div className="sprint-card__actions">
-          <button className="btn btn--sm" disabled={rhBusy || (!isLocked && (reversed || r.missingGrade))} onClick={onToggleLock}>{isLocked ? "Unlock" : "Lock"}</button>
+          <button className="btn btn--sm" disabled={rhBusy || (!isLocked && (reversed || r.missingGrade || !!overlap || !!scoringError))} onClick={onToggleLock}>{isLocked ? "Unlock" : "Lock"}</button>
           {canRemove && <button className="btn btn--sm btn--danger" disabled={rhBusy} onClick={onRemove}>Remove</button>}
         </div>
       </div>
 
+      {overlap && <div className="sprint-card__warning" role="alert">{overlap}</div>}
       {reversed && (
         <div className="sprint-card__warning" role="alert">Sprint start date is after the end date.</div>
       )}
@@ -267,7 +268,7 @@ export function SprintCard({
         </div>
       )}
 
-      {!isLocked && s.startDate && s.endDate && (
+      {unlocked && !isLocked && s.startDate && s.endDate && (
         <div className="sprint-card__rh">
           <div className="sprint-card__rh-field">
             <label className="label" htmlFor={`sprint-${s.id}-rh`}>Restricted holiday <span className="sprint-card__rh-opt">optional · 1 / year</span></label>
@@ -285,7 +286,7 @@ export function SprintCard({
           </div>
           <p className="sprint-card__rh-note">
             {!rhWritable && !s.restrictedHoliday
-              ? "Unlock Admin to record a restricted holiday."
+              ? "Select an active developer to record a restricted holiday."
               : s.restrictedHoliday
                 ? `${availedRh ? availedRh.label + " — " : ""}excluded from this sprint's productive hours. Pro-rata, so it lowers the target proportionally, not the developer's score.`
                 : rhOptions.length

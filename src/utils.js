@@ -138,15 +138,25 @@ export function sprintLabel({ number, nickname, name }) {
 }
 
 export function renumberSprints(sprints, index, number) {
+  if (sprints[index]?.locked) return sprints;
   const used = new Set();
-  return sprints.map((s, i) => {
-    const change = !s.locked && (index === 0 || i === index);
-    const n = change ? number + (i - index) : s.number;
+  const reserve = n => {
     if (!Number.isInteger(n) || n < 1 || n > 999) {
       throw new Error("Sprint numbers must fit between 001 and 999. Choose a different starting number.");
     }
     if (used.has(n)) throw new Error(`${sprintLabel({ number: n })} is already in use. Choose another number.`);
     used.add(n);
+  };
+  for (const s of sprints) if (s.locked) reserve(s.number);
+  let next = number;
+  return sprints.map((s, i) => {
+    if (s.locked) return s;
+    const n = index === 0 || i === index ? next : s.number;
+    reserve(n);
+    if (index === 0) {
+      next++;
+      while (used.has(next)) next++;
+    }
     return n === s.number ? s : { ...s, number: n };
   });
 }
