@@ -8,7 +8,14 @@ export async function originalPdf(record) {
   return { blob, filename: record.filename, duplicate: !!record.duplicate };
 }
 
-export async function archivePdf(request, snapshot, blob, filename, review) {
+export async function fetchOriginalPdf(request, developer, report) {
+  const saved = await request("/archive", { action: "download", developerId: developer.id,
+    developerRevision: developer.revision, reportId: report.id });
+  if (saved.id !== report.id || saved.sha256 !== report.sha256) throw new Error("The original does not match the selected report.");
+  return originalPdf(saved);
+}
+
+export async function archivePdf(request, snapshot, blob, filename, review, reviewedRevision) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = "";
   for (let i = 0; i < bytes.length; i += 32768) {
@@ -16,10 +23,13 @@ export async function archivePdf(request, snapshot, blob, filename, review) {
   }
   const body = {
     action: "save", developerId: snapshot.developer.id, developerRevision: snapshot.developer.revision,
-    snapshot, filename, pdf: btoa(binary),
+    snapshot, filename, pdf: btoa(binary), reviewedRevision,
   };
   let record = await request("/archive", body);
   if (record.conflict) {
+    if (reviewedRevision !== undefined && reviewedRevision !== record.revision) {
+      throw new Error("History changed. Review the latest version and retry.");
+    }
     const reason = review(record.previous)?.trim();
     if (!reason) return null;
     record = await request("/archive", { ...body, expectedRevision: record.revision, reason });

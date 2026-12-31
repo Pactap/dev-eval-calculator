@@ -21,6 +21,19 @@ export function eligibleDays(start, end, holidays, developer) {
   return days;
 }
 
+export function reportDays(start, end, holidays, developer, included) {
+  const leave = included.map(s => s.restrictedHoliday).filter(Boolean);
+  return eligibleDays(start, end, holidays.concat(leave), developer);
+}
+
+// Labels can change on a new document without revising the underlying work.
+export function samePlan(a, b) {
+  const basis = ({ quarterLabel, slots, ...plan }) => ({
+    ...plan, slots: slots.map(({ number, ...slot }) => slot),
+  });
+  return same(basis(a), basis(b));
+}
+
 export function scoringBasis({ quarterStart, quarterEnd, quarterBase, dailyCapacity, config, developer }) {
   return JSON.stringify([quarterStart, quarterEnd, quarterBase, dailyCapacity, config, developer?.intervals]);
 }
@@ -29,9 +42,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const slotKey = s => `${s.startDate}/${s.endDate}`;
 const byStart = (a, b) => a.startDate.localeCompare(b.startDate) || a.endDate.localeCompare(b.endDate);
 
+function validRange(start, end) {
+  return isISODate(start) && isISODate(end) && end >= start &&
+    Date.parse(end) - Date.parse(start) <= 366 * 86400000;
+}
+
 function checkRange(start, end) {
-  if (!isISODate(start) || !isISODate(end) || end < start ||
-      Date.parse(end) - Date.parse(start) > 366 * 86400000) {
+  if (!validRange(start, end)) {
     throw new Error("Use valid, ordered dates spanning at most one year.");
   }
 }
@@ -41,7 +58,7 @@ function note(value = "") {
   return value;
 }
 
-function observations(s) {
+export function observations(s, normalize = false) {
   const raw = {};
   for (const key of ["completedHours", "collaborationHours", "assignedTickets", "closedTickets", "reopenedTickets"]) {
     const value = s[key] === undefined ? "" : s[key];
@@ -51,7 +68,7 @@ function observations(s) {
         (key.endsWith("Hours") || Number.isSafeInteger(Number(value))))) {
       throw new Error(`Invalid ${key}. Enter non-negative hours and whole ticket counts.`);
     }
-    raw[key] = value;
+    raw[key] = normalize && value !== "" ? String(Number(value)) : value;
   }
   return raw;
 }
@@ -83,10 +100,15 @@ export function makeSnapshot({ developer, quarterStart, quarterEnd, quarterLabel
   const numbers = new Set();
   const claimed = new Set();
   const used = new Set();
+  const issued = new Set();
   const rows = [], sprintResults = [];
-  for (const s of sprints) checkRange(s.startDate, s.endDate);
+  const planned = sprints.filter(s => {
+    if (scope !== "full" && !s.locked && !selected.has(slotKey(s))) return validRange(s.startDate, s.endDate);
+    checkRange(s.startDate, s.endDate);
+    return true;
+  });
   // Ownership follows the entire plan, even when only the last sprint is issued.
-  const slots = [...sprints].sort(byStart).map((s, index, all) => {
+  const slots = planned.sort(byStart).map((s, index, all) => {
     const { number, startDate, endDate } = s;
     if (!Number.isInteger(number) || number < 1 || number > 999 || numbers.has(number)) {
       throw new Error("Use unique sprint numbers from 001 to 999.");
@@ -98,11 +120,13 @@ export function makeSnapshot({ developer, quarterStart, quarterEnd, quarterLabel
       : "No working days within employment and the company calendar.";
     const slot = { slotKey: slotKey(s), number, startDate, endDate, sharesStartBoundary: countStart !== startDate,
       exclusionReason };
-    for (const date of dates) {
-      if (used.has(date)) throw new Error(`Sprint dates overlap on ${date}.`);
-      used.add(date);
-    }
     const source = selected.get(slot.slotKey);
+    for (const date of dates) {
+      // Overlaps wholly outside the provisional selection cannot change its allocation.
+      if ((source || scope === "full" ? used : issued).has(date)) throw new Error(`Sprint dates overlap on ${date}.`);
+      used.add(date);
+      if (source) issued.add(date);
+    }
     if (!source && scope === "full" && !exclusionReason) throw new Error("Missing sprint coverage for a full evaluation.");
     if (!source) return slot;
     if (source.number !== number) throw new Error("Sprint does not match the plan.");
@@ -129,7 +153,7 @@ export function makeSnapshot({ developer, quarterStart, quarterEnd, quarterLabel
       if ((source.lockBasis && source.lockBasis !== basis) ||
           (source.sprintHolidays && !same(source.sprintHolidays, sprintHolidays)) ||
           (source.sharesStartBoundary != null && source.sharesStartBoundary !== slot.sharesStartBoundary) ||
-          (source.lockedResult && !same(source.lockedResult, result))) {
+          (source.lockedResult && !same({ ...source.lockedResult, name: result.name }, result))) {
         throw new Error("The locked score or basis changed. Review and re-lock the sprint.");
       }
       row.lockedResult = result;
@@ -139,7 +163,7 @@ export function makeSnapshot({ developer, quarterStart, quarterEnd, quarterLabel
     return slot;
   });
   if (rows.length !== included.length || selected.size !== included.length) throw new Error("Check duplicate or unplanned sprints.");
-  const eligibleDates = eligibleDays(quarterStart, quarterEnd, [...config.holidays, ...claimed], developer);
+  const eligibleDates = reportDays(quarterStart, quarterEnd, config.holidays, developer, rows);
   const summary = computeQuarterlySummary(sprintResults, eligibleDates.length, dailyRate);
   const plan = { quarterStart, quarterEnd, quarterLabel, quarterBase,
     dailyCapacity, config, intervals, slots };
@@ -186,10 +210,11 @@ export function approvalError(snapshot, today = istDate(new Date())) {
 
 export function assembleSnapshots(snapshots, scope = "full") {
   const first = snapshots[0];
-  if (!first || snapshots.some(s => !same(s.plan, first.plan) || s.developer.id !== first.developer.id)) {
+  if (!first || snapshots.some(s => !samePlan(s.plan, first.plan) || s.developer.id !== first.developer.id)) {
     throw new Error("Choose one developer and a consistent plan and scoring basis.");
   }
-  const included = snapshots.flatMap(s => s.sprints);
+  const numbers = new Map(first.plan.slots.map(s => [s.slotKey, s.number]));
+  const included = snapshots.flatMap(s => s.sprints).map(s => ({ ...s, number: numbers.get(s.slotKey) }));
   if (new Set(included.map(slotKey)).size !== included.length) throw new Error("Choose each sprint only once.");
   const { plan, developer } = first;
   return makeSnapshot({ ...plan, developer: { ...developer, intervals: plan.intervals },

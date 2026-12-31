@@ -103,3 +103,12 @@ test("compare code quality by grade mapping, independent of display order", () =
   [grades[0].label, grades[1].label] = [grades[1].label, grades[0].label];
   assert.deepEqual(comparePeriods([a, b]).differences, ["Code Quality"]);
 });
+
+test("a weekend beyond the cutoff still excludes whole-sprint volumes but keeps prorated points", () => {
+  const row = report(2, { endDate: "2026-03-01" });
+  assert.equal(row.snapshot.sprintResults[0].leaks, false);
+  const {combined} = comparePeriods([row]);
+  assert.equal(combined.excluded, 1);
+  assert.equal(combined.assigned, 0);
+  assert.equal(combined.earned, row.snapshot.summary.ta);
+});

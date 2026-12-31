@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { generateSprintPeriods, evaluationEndFrom } from "../src/utils.js";
 import { createSprint, DEFAULT_CONFIG } from "../src/constants.js";
 import {
-  approvalError, assembleSnapshots, eligibleDays, makeSnapshot, recheckSnapshot,
+  approvalError, assembleSnapshots, eligibleDays, makeSnapshot, samePlan, reportDays, recheckSnapshot,
   resumeSprints, scoringBasis,
 } from "../src/lifecycle.js";
 
@@ -138,4 +138,38 @@ test("six individual reports in reverse order reproduce direct and resumed full 
   assert.deepEqual(assembled, direct);
   assert.deepEqual(resumed, direct);
   assert.throws(() => assembleSnapshots(reports.slice(1)), /coverage/);
+});
+
+test("display-only changes keep a compatible plan and do not renumber signed originals", () => {
+  const a = one(first);
+  const b = full([{...first, number: 41}, {...last, number: 42}], {
+    quarterLabel: "Q1 corrected", scope: "sprint", included: [{...last, number: 42}],
+  });
+  assert.equal(samePlan(a.plan, b.plan), true);
+  assert.deepEqual(assembleSnapshots([a, b]).summary, full().summary);
+  assert.deepEqual(assembleSnapshots([b, a]).summary, full().summary);
+  assert.equal(b.sprints[0].number, 42);
+  assert.equal(samePlan(a.plan, {...b.plan, dailyCapacity: 5}), false);
+});
+
+test("provisional work skips unfinished drafts, and still checks ownership of included dates", () => {
+  const draft = createSprint({ number: 3 });
+  const issue = (...plan) => full(plan, { scope: "progress", included: [first] });
+  assert.deepEqual(issue(first, draft).sprints, one(first).sprints);
+  const later = {...last, locked:false};
+  assert.deepEqual(issue(first, later, {...draft, startDate:"2026-04-13",endDate:"2026-04-15"}).sprints, one(first).sprints);
+  assert.throws(() => issue(first, {...later,startDate:"2026-04-09"}), /overlap/);
+  assert.throws(() => full([first,draft]), /valid/);
+  assert.equal(one(last).sprints[0].sharesStartBoundary, true);
+});
+
+test("the preview and snapshot share the report's leave scope", () => {
+  const date = "2026-04-14";
+  const config = {...DEFAULT_CONFIG, restrictedHolidayPool:[{date}]};
+  const rows = [first, {...last,restrictedHoliday:date}];
+  for (const included of [[first],[rows[1]],rows]) {
+    const saved = full(rows,{config,scope:"progress",included});
+    assert.deepEqual(reportDays(period.quarterStart,period.quarterEnd,config.holidays,developer,included), saved.eligibleDates);
+    assert.equal(saved.eligibleDates.includes(date), !included.includes(rows[1]));
+  }
 });

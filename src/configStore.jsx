@@ -40,19 +40,34 @@ function loadConfig() {
   }
 }
 
+function cacheConfig(config) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch {}
+}
+
 export function ConfigProvider({ children }) {
   const notify = useNotify();
   const [config, setConfig] = useState(loadConfig);
   const [unlocked, setUnlocked] = useState(false);
   const [rhLedger, setRhLedger] = useState({});
   const session = useRef(null);
+  const generation = useRef(0);
+  const acknowledged = useRef(config);
   const configTag = useRef(null);
-  const saves = useRef(Promise.resolve());
   const dirtyRef = useRef(false);
   const [configSync, setConfigSync] = useState("idle");
 
   const lock = useCallback(() => {
+    generation.current++;
+    session.current?.controller?.abort();
     session.current = null;
+    if (CONFIG_API) {
+      if (dirtyRef.current || configTag.current) {
+        const fallback = configTag.current ? "idle" : "error";
+        setConfigSync(state => state === "conflict" ? state : fallback);
+      }
+      dirtyRef.current = false;
+      setConfig(acknowledged.current);
+    }
     notify.clear();
     setRhLedger({});
     setUnlocked(false);
@@ -85,6 +100,7 @@ export function ConfigProvider({ children }) {
 
   const unlock = useCallback(async (key, signal) => {
     const previous = session.current;
+    const started = generation.current;
     if (CONFIG_API) {
       // Authorize before showing private panels. Never fall back to local access.
       const { response, revision } = await api("/rh", { key, signal });
@@ -93,22 +109,24 @@ export function ConfigProvider({ children }) {
       if (!response.ok) throw new Error("Could not verify access to the shared Worker.");
       const { ledger } = await response.json();
       if (!ledger || typeof ledger !== "object" || Array.isArray(ledger)) throw new Error("Invalid ledger.");
-      if (signal?.aborted || session.current !== previous) return false;
-      session.current = { key, ledgerTag: revision };
+      if (signal?.aborted || session.current !== previous || started !== generation.current) return false;
+      // Export rechecks the passkey without starting another queue for the same Admin.
+      if (previous && previous.key !== key) lock();
+      session.current ??= { key, controller: new AbortController(), saves: Promise.resolve() };
+      session.current.ledgerTag = revision;
       setRhLedger(ledger);
     } else {
-      if (!await verifyLocalPasskey(key) || signal?.aborted || session.current !== previous) return false;
-      session.current = {};
+      if (!await verifyLocalPasskey(key) || signal?.aborted || session.current !== previous || started !== generation.current) return false;
+      session.current ??= {};
       setRhLedger(loadLedger());
     }
     setUnlocked(true);
     return true;
-  }, []);
+  }, [lock]);
 
   useEffect(() => {
     // Preserve invalid legacy data for recovery until an edit or valid hydration.
-    if (config === DEFAULT_CONFIG && !dirtyRef.current) return;
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch {}
+    if (!CONFIG_API && (config !== DEFAULT_CONFIG || dirtyRef.current)) cacheConfig(config);
   }, [config]);
 
   useEffect(() => {
@@ -118,7 +136,11 @@ export function ConfigProvider({ children }) {
       if (!response.ok) throw new Error("Configuration unavailable");
       const remote = await response.json();
       if (cancelled || dirtyRef.current) return;
-      if (remote !== null) setConfig(reviveConfig(remote));
+      if (remote !== null) {
+        acknowledged.current = reviveConfig(remote);
+        setConfig(acknowledged.current);
+        cacheConfig(acknowledged.current);
+      }
       configTag.current = revision;
     }).catch(() => {
       if (!cancelled) {
@@ -131,19 +153,19 @@ export function ConfigProvider({ children }) {
 
   // Serialize debounced saves so consecutive edits use the previous response's ETag.
   useEffect(() => {
-    if (!CONFIG_API || !unlocked || !dirtyRef.current) return;
+    if (!CONFIG_API || !current || !dirtyRef.current) return;
     let cancelled = false;
     setConfigSync("saving");
     const timer = setTimeout(() => {
-      saves.current = saves.current.then(async () => {
-        if (cancelled || !session.current) return;
-        const auth = session.current;
+      current.saves = current.saves.then(async () => {
+        if (cancelled || current !== session.current) return;
         const { response, revision } = await api("/config", {
-          method: "PUT", key: auth.key, body: config, etag: configTag.current,
+          method: "PUT", key: current.key, body: config, etag: configTag.current, signal: current.controller.signal,
         });
-        if (response.status === 401 && auth === session.current) {
+        if (current !== session.current) return;
+        if (response.status === 401) {
           lock();
-          notify.error("Admin access expired. Sign in again to sync settings.");
+          notify.error("Admin access expired. Unsaved settings were discarded.");
           return;
         }
         if (response.status === 412) {
@@ -153,16 +175,18 @@ export function ConfigProvider({ children }) {
         }
         if (!response.ok) throw new Error("Configuration save failed");
         configTag.current = revision;
+        acknowledged.current = config;
+        cacheConfig(config);
         if (!cancelled) {
           dirtyRef.current = false;
           setConfigSync("saved");
         }
       }).catch(() => {
-        if (!cancelled) setConfigSync("error");
+        if (!cancelled && current === session.current) setConfigSync("error");
       });
     }, 1000);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [config, unlocked, notify, lock]);
+  }, [config, current, notify, lock]);
 
   const reportSignature = async (file, action) => {
     const registering = action === "register";

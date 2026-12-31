@@ -1,9 +1,22 @@
 // Single source of truth for the app version and its history.
 // Bump APP_VERSION and prepend a CHANGELOG entry on every release
 // (semantic versioning: MAJOR.MINOR.PATCH).
-export const APP_VERSION = "4.12.0";
+export const APP_VERSION = "4.13.0";
 
 export const CHANGELOG = [
+  {
+    version: "4.13.0",
+    date: "2026-12-31",
+    title: "Report review and safer Admin sessions",
+    type: "minor",
+    changes: [
+      "Review existing reports for the selected period and download an original before saving a new version.",
+      "Keep the quarter setup when switching developers without copying sprint results, notes or leave.",
+      "Keep approvals through label changes and track equivalent work when withdrawing a report.",
+      "Use the same holiday scope in provisional previews and signed reports. Ignore unrelated unfinished rows.",
+      "Clear private verification details and pending shared edits when an Admin signs out.",
+    ],
+  },
   {
     version: "4.12.0",
     date: "2026-12-31",

@@ -1,18 +1,25 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useConfig } from "../configStore.jsx";
 import { hasLocalPasskey } from "../localPasskey.js";
+import { fetchOriginalPdf } from "../archiveClient.js";
+import { downloadBlob, sprintDigits } from "../utils.js";
 import { DeveloperPicker } from "./DeveloperDirectory.jsx";
 import "./ExportDialog.css";
 
-export function ExportDialog({ onClose, onIssue, developer, directory, manualId, scopeLabel, exporting }) {
-  const { configApiEnabled: shared, unlock, unlocked } = useConfig();
+const issued = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Kolkata" });
+
+export function ExportDialog({ onClose, onIssue, developer, directory, manualId, scopeLabel, exporting, quarterStart, quarterEnd }) {
+  const { configApiEnabled: shared, unlock, unlocked, adminRequest, sessionActive } = useConfig();
   const dialog = useRef(null);
   const request = useRef();
   const [step, setStep] = useState("role");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [period, setPeriod] = useState(null);
   const busy = pending || exporting;
   const login = step === "login" || (step === "ready" && !unlocked);
+  const developerId = step === "ready" && unlocked && shared && developer?.id;
+  const developerRevision = developer?.revision;
 
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -23,6 +30,35 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
   useLayoutEffect(() => {
     if (login && !busy) dialog.current.querySelector("input").focus();
   }, [login, busy]);
+
+  useLayoutEffect(() => {
+    setPeriod(null);
+    if (!developerId) return;
+    setError("");
+    const controller = new AbortController();
+    request.current = controller;
+    adminRequest("/archive", { action: "period", developerId, developerRevision, quarterStart, quarterEnd })
+      .then(({ revision, reports }) => {
+        if (!Number.isSafeInteger(revision) || revision < 0 || !Array.isArray(reports)) throw new Error("Invalid archive response.");
+        if (!controller.signal.aborted) setPeriod({ revision, reports: reports.slice().reverse() });
+      })
+      .catch(err => { if (!controller.signal.aborted) setError(err.message); });
+    return () => controller.abort();
+  }, [adminRequest, developerId, developerRevision, quarterStart, quarterEnd]);
+
+  async function download(report) {
+    const { signal } = request.current;
+    setPending(true);
+    setError("");
+    try {
+      const file = await fetchOriginalPdf(adminRequest, developer, report);
+      if (!signal.aborted && sessionActive()) downloadBlob(file.blob, file.filename);
+    } catch (err) {
+      if (!signal.aborted && sessionActive()) setError(err.message);
+    } finally {
+      setPending(false);
+    }
+  }
 
   function chooseAdmin() {
     try {
@@ -59,7 +95,7 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
   return <dialog ref={dialog} className="card export-dialog" aria-labelledby="export-title" aria-describedby="export-scope"
     onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
     <h2 id="export-title">Export report</h2>
-    <p id="export-scope">{scopeLabel}</p>
+    <p id="export-scope">{scopeLabel} · {quarterStart} – {quarterEnd}</p>
     {step === "role" ? <>
       <button className="btn export-dialog__role" disabled={busy} onClick={() => onIssue(false)}
         aria-label="General user" aria-describedby="export-general">
@@ -88,12 +124,32 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
     </> : <p role="status">{shared
       ? <>Save the signed PDF, scores and feedback in the private archive for <strong>{developer.firstName} {developer.lastName} · {developer.empId}</strong>.</>
       : "This browser will sign the PDF locally."}</p>}
+    {developerId && !period && !error && <p role="status">Checking saved reports…</p>}
+    {developerId && period && (period.reports.length === 0
+      ? <p role="status">No saved reports for this period.</p>
+      : <ul className="export-dialog__history" aria-label="Saved reports for this period" tabIndex={0}>
+        {period.reports.map(report => {
+          const { scope, sprints, summary } = report.snapshot;
+          const label = scope === "sprint" ? "Sprint " + sprintDigits(sprints[0].number) : scope === "full" ? "Full" : "Progress";
+          const time = issued.format(new Date(report.createdAt)) + " IST";
+          return <li key={report.id}>
+            <div>
+              <strong>{label} v{report.version}</strong> · {report.withdrawn ? "Withdrawn" :
+                <>{summary.ta.toFixed(2)} / {summary.tb.toFixed(2)} points</>}
+              <div>{time}</div>
+              {!report.withdrawn && scope !== "sprint" && <div>Sprints · {sprints.map(s => sprintDigits(s.number)).join(", ")}</div>}
+            </div>
+            {!report.withdrawn && <button className="btn" disabled={busy} onClick={() => download(report)}
+              aria-label={`Download previous ${label} v${report.version} · ${time}`}>Download previous</button>}
+          </li>;
+        })}
+      </ul>)}
     {error && <p id="export-error" role="alert">{error}</p>}
     <div className="report-actions">
       <button className="btn" disabled={busy} onClick={onClose}>Cancel</button>
       {login && <button className="btn btn--primary" form="export-login" disabled={busy}>{pending ? "Verifying…" : "Continue"}</button>}
       {step === "ready" && unlocked &&
-        <button className="btn btn--primary" autoFocus disabled={busy || (shared && !developer)} onClick={() => onIssue(true)}>
+        <button className="btn btn--primary" autoFocus disabled={busy || (shared && !period)} onClick={() => onIssue(true, period?.revision)}>
           {exporting ? "Generating…" : shared ? "Save and download" : "Sign and download"}
         </button>}
     </div>

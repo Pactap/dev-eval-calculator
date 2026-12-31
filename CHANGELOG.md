@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 The format is inspired by Keep a Changelog, and this project follows semantic versioning.
 
+## 4.13.0 - 2026-12-31
+
+- Review the developer’s existing reports and download originals before saving. Check that the archive revision is still current.
+- Keep the evaluation setup when changing developers while clearing personal inputs.
+- Match equivalent numeric inputs, distinguish changed forecasts and preserve approvals across display changes.
+- Reconcile historical leave using the current employee ID. Check overlap by credited day and exclude cross-period workloads from whole-sprint totals.
+- Apply the same leave scope to previews and issued provisional reports. Keep unrelated incomplete drafts out of provisional validation.
+- Isolate pending settings changes, verification results and downloads when signing out.
+
 ## 4.12.0 - 2026-12-31
 
 - Replace the Admin tab with a dedicated sign-in page and console. Restrict manager feedback and holiday changes to signed-in admins.

@@ -21,11 +21,11 @@ const single = (row, input) => snapshot({ scope: "sprint", included: [row], ...i
 const pdf = label => Buffer.from(new jsPDF().text(label, 10, 10).output("arraybuffer")).toString("base64");
 const reason = "Reviewed corrected totals";
 
-function setup() {
+function setup(legacyScoring = null) {
   const records = new Map([["developers", [developer, { ...developer, id: "other" }]]]);
   const env = {
     ADMIN_PASSKEY: "only-for-local-archive-tests-00000",
-    AUTH_LIMITER: { limit: () => ({ success: true }) }, CONFIG: { get: () => null },
+    AUTH_LIMITER: { limit: () => ({ success: true }) }, CONFIG: { get: key => key === "scoring" ? legacyScoring : null },
   };
   env.SHARED_STATE = fakeNamespace(SharedState, env, records);
   async function request(path, data, status, auth) {
@@ -46,7 +46,7 @@ function setup() {
   const decide = (action, reportIds, expectedRevision, reason, status) =>
     call(action, { reportIds, expectedRevision, reason }, status);
   const verify = sha256 => request("/reports/verify", { sha256 }, 200, false);
-  return { call, save, decide, verify, records, storage: env.SHARED_STATE.get("global").ctx.storage };
+  return { call, save, decide, verify, request, records, storage: env.SHARED_STATE.get("global").ctx.storage };
 }
 
 test("atomic save, retry after lost response, and exact private multi-chunk downloads", async () => {
@@ -100,6 +100,17 @@ test("reject stale profiles, forged scores, invalid originals, stale settings an
   await decide("confirm", [saved.id], 1, undefined, 409);
 });
 
+test("invalid legacy scoring stays unimported and missing snapshots block incomplete comparisons", async () => {
+  const invalid = setup('{"unknown":true}');
+  await invalid.save(snapshot(), {}, 503);
+  assert.equal(invalid.records.has("scoring"), false);
+  const { save, call, records } = setup();
+  const issued = await save(snapshot());
+  records.delete("snapshot:" + issued.id);
+  await call("period", { quarterStart: first.startDate, quarterEnd: last.endDate }, 503);
+  await save(snapshot(), {}, 503);
+});
+
 test("document versions reuse evidence, competing corrections require current comparison and reason", async () => {
   const { save, call, decide } = setup();
   const old = await save(snapshot());
@@ -119,6 +130,22 @@ test("document versions reuse evidence, competing corrections require current co
   await decide("confirm", [reports[1].id], 3, undefined, 400);
   await decide("confirm", [reports[1].id], 3, reason);
   assert.deepEqual((await call("history")).official.map(o => o.reportIds), [[reports[1].id]]);
+});
+
+test("restoring an earlier plan requires review and issues a confirmable current version", async () => {
+  const { save, call, decide } = setup();
+  const original = await save(snapshot());
+  const changed = await save(snapshot({ dailyCapacity: 7 }), { expectedRevision: 1, reason });
+  const comparison = await save(snapshot());
+  assert.equal(comparison.previous.id, changed.id);
+  await save(snapshot(), { expectedRevision: 2 }, 400);
+  const restored = await save(snapshot(), { expectedRevision: 2, reason });
+  assert.notEqual(restored.id, original.id);
+  assert.equal((await save(snapshot())).id, restored.id);
+  await decide("confirm", [restored.id], 3);
+  const { reports } = await call("history");
+  assert.deepEqual(reports.map(r => r.planVersion), [1, 2, 3]);
+  assert.deepEqual(reports[0].workIds, reports[2].workIds);
 });
 
 test("complete approved sets, review after correction, explicit replacement, withdrawal and dependent evidence", async () => {
@@ -185,4 +212,161 @@ test("a mixed set cannot bypass profile revision checks by selecting fresh evide
     reportIds: [b.id, a.id], expectedRevision: 4, developerRevision: 2,
   }, 409);
   assert.match(result.message, /reissue/i);
+});
+
+test("numeric forms share duplicates and withdrawal links, while an explicit zero differs from a blank", async () => {
+  const { save, decide, call } = setup();
+  const row = { ...first, assignedTickets: "03", closedTickets: "2.0", reopenedTickets: "0" };
+  const sprint = await save(single(row));
+  const equivalent = { ...row, completedHours: 24, assignedTickets: 3, closedTickets: 2, reopenedTickets: 0 };
+  assert.equal((await save(single(equivalent))).id, sprint.id);
+  const full = await save(snapshot({ sprints: [{ ...equivalent, completedHours: "24.0" }, last] }));
+  const zero = await save(single({ ...equivalent, collaborationHours: 0 }), { expectedRevision: 2, reason });
+  await decide("approve", [sprint.id], 3);
+  await decide("confirm", [full.id], 4);
+  await decide("withdraw", [sprint.id], 5, reason);
+  const history = await call("history");
+  assert.deepEqual(history.official, []);
+  assert.deepEqual(history.reports.filter(r => !r.withdrawn).map(r => r.id), [zero.id]);
+  await save(snapshot({ sprints: [equivalent, last], feedback: { goals: "Another copy" } }),
+    { expectedRevision: 6, reason }, 409);
+});
+
+test("legacy aliases reconcile before or after withdrawal without changing original evidence", async () => {
+  for (const alreadyWithdrawn of [false, true]) {
+    const { save, decide, call, records } = setup();
+    const sprint = await save(single(first));
+    const full = await save(snapshot({ sprints: [{ ...first, completedHours: "24.0" }, last] }));
+    await decide("confirm", [full.id], 2);
+    const state = records.get("archive:dev");
+    state.reports = state.reports.map(({ period, slot, workIds, ...legacy }) => legacy);
+    const key = "snapshot:" + full.id;
+    records.get(key).workIds[0] = full.id + "/0";
+    const original = structuredClone(records.get(key));
+    if (alreadyWithdrawn) state.reports[0].withdrawn = true;
+    else await decide("withdraw", [sprint.id], 3, reason);
+    await call("download", { reportId: full.id }, 409);
+    const { reports, official } = await call("history");
+    assert.deepEqual(official, []);
+    assert.equal(reports[0].workIds[0], reports[1].workIds[0]);
+    assert.ok(reports.every(r => r.withdrawn));
+    assert.deepEqual(records.get(key), original);
+  }
+});
+
+test("only an eligibility change at midnight in India versions an otherwise identical forecast", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-04-10T18:29:00Z") });
+  const { save } = setup();
+  const draft = snapshot({ sprints: [first, { ...last, locked: false }] });
+  const before = await save(draft);
+  t.mock.timers.tick(60_000);
+  const comparison = await save(draft);
+  assert.equal(comparison.previous.id, before.id);
+  const updated = await save(draft, { expectedRevision: comparison.revision, reason });
+  assert.notEqual(updated.id, before.id);
+  t.mock.timers.tick(86400000);
+  assert.equal((await save(draft)).id, updated.id);
+});
+
+test("label and number revisions preserve approvals until dates or capacity change", async () => {
+  for (const change of [{ dailyCapacity: 8 }, { sprints: [first, { ...last, startDate: "2026-04-13" }] }]) {
+    const { save, decide, call } = setup();
+    const a = await save(single(first));
+    await decide("approve", [a.id], 1);
+    const renumbered = { ...last, number: 9 };
+    const b = await save(single(renumbered, { quarterLabel: "Corrected", sprints: [first, renumbered] }));
+    await decide("approve", [b.id], 3);
+    const { reports, approved } = await call("history");
+    assert.deepEqual(approved, [a.id, b.id]);
+    assert.equal(reports[0].snapshot.plan.quarterLabel, "Q1");
+    assert.equal(reports[1].planVersion, 1);
+    await decide("confirm", [a.id, b.id], 4);
+    await save(single(first, change), { expectedRevision: 5, reason });
+    assert.deepEqual((await call("history")).approved, []);
+  }
+});
+
+test("history follows holiday usage through an employee ID correction and keeps the printed ID", async () => {
+  const { save, call, decide, request, records } = setup();
+  const date = "2026-04-08";
+  const config = { ...DEFAULT_CONFIG, restrictedHolidayPool: [{ date }] };
+  records.set("developers", [{ ...developer, aliases: [] }]);
+  records.set("scoring", { value: config, revision: 1 });
+  records.set("rhLedger", { value: { "001": { 2026: { date } } }, revision: 1 });
+  const report = await save(snapshot({ config, sprints: [{ ...first, restrictedHoliday: date }, last] }));
+  await decide("confirm", [report.id], 1);
+  await request("/developers", {
+    id: developer.id, action: "edit", revision: 1, reviewed: true, reason, effectiveDate: first.startDate,
+    profile: { ...developer, empId: "003", email: "developer@example.test" },
+  }, 200, true);
+  const history = () => call("history", { developerRevision: 2 });
+  const [official] = (await history()).official;
+  assert.equal(official.needsReview, false);
+  assert.equal(official.snapshot.developer.empId, "001");
+  records.set("rhLedger", { value: {}, revision: 3 });
+  assert.equal((await history()).official[0].needsReview, true);
+});
+
+test("a Sunday can be shared, but the same working day cannot be credited twice", async () => {
+  const { save, decide, call } = setup();
+  const sunday = "2026-04-12";
+  const prior = await save(single(first, { quarterEnd: sunday, sprints: [first] }));
+  await decide("approve", [prior.id], 1);
+  await decide("confirm", [prior.id], 2);
+  const later = quarterStart => snapshot({ quarterStart, sprints: [{ ...last, startDate: quarterStart }] });
+  const shared = await save(later(first.endDate));
+  await decide("confirm", [shared.id], 4, reason, 409);
+  const allowed = await save(later(sunday));
+  await decide("confirm", [allowed.id], 5);
+  assert.equal((await call("history")).official.length, 2);
+});
+
+test("period preflight is private, exact and guards saves against stale comparisons", async () => {
+  const { call, save } = setup();
+  const dates = { quarterStart: first.startDate, quarterEnd: last.endDate };
+  await call("period", dates, 401, false);
+  await call("period", { ...dates, developerRevision: 2 }, 409);
+  await call("period", { ...dates, quarterEnd: "2026-02-31" }, 400);
+  await save(snapshot({ quarterEnd: first.endDate, sprints: [first] }));
+  assert.deepEqual(await call("period", dates), { revision: 1, reports: [] });
+  await save(single(first), { reviewedRevision: 1 });
+  const { revision, reports } = await call("period", dates);
+  assert.deepEqual(reports, (await call("history")).reports.slice(1));
+  assert.ok(reports[0].snapshot && !reports[0].pdf);
+  await save(single(last));
+  await call("period", { ...dates, expectedRevision: revision }, 409);
+  await save(snapshot(), { reviewedRevision: revision }, 409);
+  const fresh = await call("period", dates);
+  assert.equal((await save(snapshot(), { reviewedRevision: fresh.revision })).duplicate, false);
+});
+
+test("routine writes only read snapshots in the affected period", async t => {
+  for (const count of [1, 499]) {
+    const { save, decide, records, storage } = setup();
+    const prior = await save(snapshot({ quarterEnd: first.endDate, sprints: [first] }));
+    const state = records.get("archive:dev");
+    const original = records.get("snapshot:" + prior.id);
+    for (let i = 1; i < count; i++) {
+      const id = crypto.randomUUID();
+      state.reports.push({ ...state.reports[0], id, version: i + 1 });
+      const copy = structuredClone(original);
+      copy.snapshot.feedback.goals = String(i);
+      state.bytes += Buffer.byteLength(JSON.stringify(copy));
+      records.set("snapshot:" + id, copy);
+    }
+    state.revision = count;
+    const get = storage.get;
+    const reads = [];
+    storage.get = keys => {
+      reads.push(...[keys].flat().filter(key => key.startsWith("snapshot:")));
+      return get(keys);
+    };
+    const start = performance.now();
+    const next = await save(snapshot());
+    const savedAt = performance.now();
+    await decide("confirm", [next.id], count + 1);
+    const end = performance.now();
+    t.diagnostic(`Prior reports ${count}, snapshot reads ${reads.length}, save ${(savedAt - start).toFixed(1)} ms, confirm ${(end - savedAt).toFixed(1)} ms`);
+    assert.deepEqual(reads, ["snapshot:" + next.id]);
+  }
 });

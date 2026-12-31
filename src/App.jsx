@@ -20,11 +20,15 @@ import { Framework } from "./components/Framework.jsx";
 import { sprintCompanyHolidays } from "./availability.js";
 import { APP_VERSION } from "./version.js";
 import { DeveloperPicker } from "./components/DeveloperDirectory.jsx";
-import { eligibleDays, scoringBasis, isEmployed, makeSnapshot, resumeSprints } from "./lifecycle.js";
-import { archivePdf, originalPdf } from "./archiveClient.js";
+import { eligibleDays, reportDays, samePlan, scoringBasis, isEmployed, makeSnapshot, resumeSprints } from "./lifecycle.js";
+import { archivePdf, fetchOriginalPdf } from "./archiveClient.js";
 import "./App.css";
 
 const AdminConsole = lazy(() => import("./components/AdminConsole.jsx").then(m => ({ default: m.AdminConsole })));
+function feedbackId(personId, start, end, scope, rows) {
+  return JSON.stringify([personId, start, end, scope, rows.map(s => [s.id, s.startDate, s.endDate])]);
+}
+
 const adminRoute = () => /^#admin(?:\/|$)/.test(window.location.hash) ? window.location.hash.slice(1).split("/")[1] || "home" : "";
 
 const THEME_OPTIONS = [
@@ -257,17 +261,19 @@ export default function DevEvaluationCalculator() {
     return () => { cancelled = true; };
   }, [unlocked, shared, refresh, adminRequest]);
 
-  const choose = (developer, keep = false) => {
-    if (!keep) {
+  const choose = (developer, mode = "fresh") => {
+    if (mode !== "current") {
       setSprints([createSprint()]);
-      setQuarterStart("");
-      setQuarterEnd("");
-      setEndEdited(false);
       setQuarterLocked(false);
-      setQuarterBase(90);
-      setDailyCapacity(6);
-      setReportMeta(m => ({ ...m, quarterLabel: "" }));
+      setReportMeta({ devName: "", empId: "", doj: "", quarterLabel: mode === "period" ? manualMeta.quarterLabel : "" });
       setProvisional(false);
+      if (mode === "fresh") {
+        setQuarterStart("");
+        setQuarterEnd("");
+        setEndEdited(false);
+        setQuarterBase(90);
+        setDailyCapacity(6);
+      }
     }
     setFeedback({});
     setAttempted(false);
@@ -551,7 +557,7 @@ export default function DevEvaluationCalculator() {
   }, [sprints, sprintsWithWD, dailyRate, dailyCapacity, config]);
 
   const eligibleTotal = useMemo(() => selected && totalWorkingDays
-    ? eligibleDays(quarterStart, quarterEnd, holidays.concat(sprints.map(s => s.restrictedHoliday).filter(Boolean)), selected).length
+    ? reportDays(quarterStart, quarterEnd, holidays, selected, sprints).length
     : totalWorkingDays, [selected, totalWorkingDays, quarterStart, quarterEnd, holidays, sprints]);
   const qSummary = useMemo(() => {
     return computeQuarterlySummary(sprintResults, eligibleTotal, dailyRate);
@@ -597,16 +603,18 @@ export default function DevEvaluationCalculator() {
     const included = provisional ? completed.filter(s => !single || String(s.id) === single) : sprintsWithWD;
     const results = provisional ? included.map(s => s.lockedResult) : sprintResults;
     const error = provisional ? scoringError || sprintOverlaps(included).find(Boolean) : summaryError;
-    const insights = error ? null : reportInsights({ sprints: included, sprintResults: results, completed: single ? included : completed, quarterBase: selected ? eligibleTotal * dailyRate : quarterBase, totalWorkingDays: eligibleTotal });
+    const days = selected && provisional
+      ? reportDays(quarterStart, quarterEnd, holidays, selected, included).length : eligibleTotal;
+    const insights = error ? null : reportInsights({ sprints: included, sprintResults: results, completed: single ? included : completed,
+      quarterBase: selected ? days * dailyRate : quarterBase, totalWorkingDays: days });
     return {
       sprints: included, sprintResults: results, insights, eligible: completed.length, completed, error,
-      summary: provisional ? computeQuarterlySummary(results, eligibleTotal, dailyRate) : qSummary,
+      summary: provisional ? computeQuarterlySummary(results, days, dailyRate) : qSummary,
     };
-  }, [sprintsWithWD, quarterStart, quarterEnd, today, provisional, single, selected, eligibleTotal, sprintResults, quarterBase, totalWorkingDays, dailyRate, qSummary, scoringError, summaryError]);
+  }, [sprintsWithWD, quarterStart, quarterEnd, today, provisional, single, selected, holidays, eligibleTotal, sprintResults, quarterBase, totalWorkingDays, dailyRate, qSummary, scoringError, summaryError]);
 
   const scope = !provisional ? "full" : single ? "sprint" : "progress";
-  const feedbackKey = JSON.stringify([selected?.id || employee, quarterStart, quarterEnd, scope,
-    report.sprints.map(s => [s.id, s.startDate, s.endDate])]);
+  const feedbackKey = feedbackId(selected?.id || employee, quarterStart, quarterEnd, scope, report.sprints);
   const scopeProps = { provisional, onChange: value => { setProvisional(value); setSingle(""); },
     completed: shared ? report.completed : null, single, onSingle: setSingle };
   const directory = {
@@ -647,7 +655,7 @@ export default function DevEvaluationCalculator() {
         restrictedHolidayKey: claim && !stale ? devKeyOf(d) : "",
       };
     });
-    choose(d, true);
+    choose(d, "current");
     window.location.hash = "workspace";
     setQuarterStart(plan.quarterStart);
     setQuarterEnd(plan.quarterEnd);
@@ -660,16 +668,12 @@ export default function DevEvaluationCalculator() {
     setShowReports(true);
     setProvisional(false);
     if (snapshot.scope === "full") {
-      const key = JSON.stringify([d.id, plan.quarterStart, plan.quarterEnd, "full",
-        rows.map(s => [s.id, s.startDate, s.endDate])]);
+      const key = feedbackId(d.id, plan.quarterStart, plan.quarterEnd, "full", rows);
       setFeedback({ [key]: snapshot.feedback });
     }
   };
   const downloadOriginal = async report => {
-    const saved = await adminRequest("/archive", { action: "download", developerId: historyDeveloper.id,
-      developerRevision: historyDeveloper.revision, reportId: report.id });
-    if (saved.sha256 !== report.sha256) throw new Error("The original does not match the selected report.");
-    const file = await originalPdf(saved);
+    const file = await fetchOriginalPdf(adminRequest, historyDeveloper, report);
     if (sessionActive()) downloadBlob(file.blob, file.filename);
   };
   const reportError = report.error;
@@ -685,7 +689,7 @@ export default function DevEvaluationCalculator() {
     if (report.insights) reportWarnings.push(...report.insights.warnings);
   }
 
-  const handleExportPdf = async signed => {
+  const handleExportPdf = async (signed, reviewedRevision) => {
     if (signed !== undefined) setExportChoice(null);
     const generatedAt = new Date();
     const included = report.sprints;
@@ -724,6 +728,7 @@ export default function DevEvaluationCalculator() {
         ? (await import("./verificationLink.js")).verificationLink(window.location) : {};
       // Lazy-loaded so the ~500 KB PDF stack stays out of the initial bundle.
       const { generateQuarterlyReportPDF } = await import("./pdfReport.js");
+      if (unlocked && !sessionActive()) return;
       const issued = snapshot ? {
         sprints: snapshot.sprints, sprintResults: snapshot.sprintResults, summary: snapshot.summary,
         eligibleTotal: snapshot.eligibleDates.length, individual: scope === "sprint",
@@ -746,24 +751,27 @@ export default function DevEvaluationCalculator() {
             return !old || JSON.stringify(s) !== JSON.stringify(old);
           }).map(sprintLabel);
           const removed = prev.sprints.filter(old => !snapshot.sprints.some(s => s.slotKey === old.slotKey)).map(sprintLabel);
+          const priorCount = completedSprints(prev.sprints, quarterStart, quarterEnd, istDate(new Date(prior.createdAt))).length;
           const details = [
             "A report already exists for " + selected.empId + " · " + quarterStart + " to " + quarterEnd + ".",
             "Version " + prior.version + " scored " + score(prev) + ". New report scores " + score(snapshot) + ".",
+            scope === "full" && prev.scope === "full" && priorCount !== report.completed.length
+              ? "Completed sprints in the outlook changed from " + priorCount + " to " + report.completed.length + "." : "",
             removed.length ? "Removed rows — " + removed.join(", ") : "",
             changed.length ? "Updated rows — " + changed.join(", ") : "",
             JSON.stringify(prev.feedback) !== JSON.stringify(snapshot.feedback) ? "Manager feedback changed." : "",
-            JSON.stringify(prev.plan) !== JSON.stringify(snapshot.plan) ? "Plan change clears current sprint approvals for this period. Review the previous official result separately." : "",
+            !samePlan(prev.plan, snapshot.plan) ? "Plan change clears current sprint approvals for this period. Review the previous official result separately." : "",
             "Enter a reason to save a separate version. The original stays available.",
           ];
           return window.prompt(details.filter(Boolean).join("\n"));
-        });
+        }, reviewedRevision);
         if (!saved || !sessionActive()) return;
         downloadBlob(saved.blob, saved.filename);
         notify.success(saved.duplicate ? "Already archived. Downloaded the original signed PDF." : "Signed PDF saved to report history and downloaded.");
         return;
       }
       if (signed && !await reportSignature(blob, "register")) throw new Error("Admin signature verification failed.");
-      if (signed && !sessionActive()) return;
+      if (unlocked && !sessionActive()) return;
       downloadBlob(blob, filename);
       notify.success(signed ? "Admin signature verified. PDF downloaded." : "Unsigned PDF downloaded.");
     } catch (err) {
@@ -1014,7 +1022,7 @@ export default function DevEvaluationCalculator() {
 
         {view === "framework" && <Boundary label="Framework"><Framework /></Boundary>}
 
-        {exportChoice && <ExportDialog
+        {exportChoice && <ExportDialog quarterStart={quarterStart} quarterEnd={quarterEnd}
           scopeLabel={scope === "full" ? "Full evaluation" : scope === "sprint" ? "Individual sprint" : "Provisional progress"}
           onClose={() => setExportChoice(null)} onIssue={handleExportPdf} exporting={exporting}
           developer={selected || null} manualId={exportChoice.manualId}
@@ -1027,7 +1035,7 @@ export default function DevEvaluationCalculator() {
               setPerson(d);
               const notes = feedback[exportChoice.feedbackKey];
               if (notes && d.empId === exportChoice.manualId) {
-                const key = JSON.stringify([d.id, quarterStart, quarterEnd, scope, report.sprints.map(s => [s.id, s.startDate, s.endDate])]);
+                const key = feedbackId(d.id, quarterStart, quarterEnd, scope, report.sprints);
                 setFeedback(f => ({ ...f, [key]: notes }));
               }
             },
@@ -1036,12 +1044,15 @@ export default function DevEvaluationCalculator() {
         {shared && pending && <dialog className="card switch-developer" aria-labelledby="switch-title"
           ref={el => { if (el && !el.open) el.showModal(); }} onCancel={() => setPending(null)}>
           <h2 id="switch-title">Evaluate {pending.firstName} {pending.lastName} · {pending.empId}?</h2>
-          <p>Starting fresh clears the workspace. Saved reports and recorded holiday claims stay in place.</p>
+          <p>Starting fresh clears the workspace. Saved reports and recorded leave stay in place.</p>
+          {selected?.id !== pending.id && quarterStart && <p>Keep period setup carries over only dates, quarter, base and capacity.</p>}
           <div className="report-actions">
             <button className="btn" onClick={() => setPending(null)}>Cancel</button>
             <button className="btn" onClick={() => choose(pending)}>Start fresh</button>
+            {selected?.id !== pending.id && quarterStart &&
+              <button className="btn" onClick={() => choose(pending, "period")}>Keep period setup</button>}
             {selected?.id !== pending.id && (!person ? !manualMeta.empId || canonicalEmpId(manualMeta.empId) === pending.empId : person.id === pending.id) &&
-              <button className="btn btn--primary" onClick={() => choose(pending, true)}>Use current evaluation</button>}
+              <button className="btn btn--primary" onClick={() => choose(pending, "current")}>Use current evaluation</button>}
           </div>
         </dialog>}
         <footer className="app__footer">

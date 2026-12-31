@@ -32,7 +32,7 @@ The filename uses the included sprint numbers in report order and the generation
 
 Review data warnings before export. Sign in as Admin to add optional observations and goals under **Manager feedback** after entering the Employee ID. Each field accepts 600 characters. Draft notes are per developer, period, scope and included sprints. Shared Admin exports retain the included notes. Shared Admin-signed PDFs include a QR code linking to the calculator’s `#verify` file picker. The QR contains no identity, score, fingerprint or passkey.
 
-Anyone can export unsigned reports. Shared Admin selects a developer and archives each signed PDF. Use **Report history** to retrieve originals, review versions and confirm one complete source for a period. **Verify PDF** checks the detached signature using only the fingerprint. Local-only signatures require the original browser profile.
+Anyone can export unsigned reports. The shared Admin export dialog lists existing originals for the selected developer and dates. Changes to the archive during review require a fresh comparison. Shared Admin selects a developer and archives each signed PDF. Use **Report history** to retrieve originals, review versions and confirm one complete source for a period. **Verify PDF** checks the detached signature using only the fingerprint. Local-only signatures require the original browser profile.
 
 ## Analytics
 
@@ -47,7 +47,7 @@ The chart wrapper destroys the previous Chart.js instance on cleanup. Keep calcu
 
 ## Admin and Framework
 
-Choose **Admin sign in** to open `#admin`. Private links show the same sign-in page until authentication succeeds. In shared mode the console opens on **Developers**. Use **Add developer** and **Save developer** to create a profile. Open **Report archive** to review historical reports, including those for inactive people. **Back to calculator** retains Admin access. **Sign out** clears the private session and restores the previous public draft.
+Choose **Admin sign in** to open `#admin`. Private links show the same sign-in page until authentication succeeds. In shared mode the console opens on **Developers**. Use **Add developer** and **Save developer** to create a profile. Open **Report archive** to review historical reports, including those for inactive people. **Back to calculator** retains Admin access. When changing employees, **Keep period setup** copies only the dates, quarter, base and daily capacity into a fresh unlocked evaluation. **Sign out** clears the private session and restores the previous public draft.
 
 - **Local mode** requires HTTPS or localhost and browser storage. On first use, enter and confirm a new local passphrase, then choose **Create and sign in**. The browser saves a salted verifier for that profile and origin. The lock controls the UI. It does not encrypt local records.
 - **Shared mode** verifies the passkey with `GET /rh` and loads the private ledger. Unlocking never uploads local settings or usage. Choose **Sign out** to clear shared usage from memory and return to read-only mode.

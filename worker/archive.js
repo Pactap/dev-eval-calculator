@@ -1,8 +1,10 @@
-import { reviveConfig } from "../src/configValidation.js";
+import { reviveConfig, validateConfig } from "../src/configValidation.js";
 import { DEFAULT_CONFIG } from "../src/constants.js";
-import { approvalError, assembleSnapshots, recheckSnapshot } from "../src/lifecycle.js";
+import { approvalError, assembleSnapshots, observations, recheckSnapshot, samePlan, scoringBasis } from "../src/lifecycle.js";
 import { fingerprint } from "../src/reportSignatures.js";
 import { normalizeEmpId } from "../src/restrictedHolidays.js";
+import { completedSprints } from "../src/scoring.js";
+import { isISODate, istDate } from "../src/utils.js";
 import { readDevelopers } from "./directory.js";
 import { DOCUMENT_LIMIT } from "./storage.js";
 
@@ -14,7 +16,7 @@ const conflict = message => error(message, 409);
 const stale = () => conflict("History changed. Refresh and compare again.");
 const size = data => new TextEncoder().encode(JSON.stringify(data)).length;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const period = ({ plan }) => [plan.quarterStart, plan.quarterEnd].join("/");
+const period = ({ quarterStart, quarterEnd }) => [quarterStart, quarterEnd].join("/");
 const slot = snapshot => snapshot.scope === "sprint" ? snapshot.sprints[0].slotKey : snapshot.scope;
 const snapshotKey = id => "snapshot:" + id;
 const chunkKey = (id, n) => "original:" + id + ":" + n;
@@ -22,13 +24,30 @@ const withdrawn = () => conflict("This report or its evidence was withdrawn.");
 const explain = () => error("Provide a reason of up to 256 characters.");
 
 // Notes, display labels, locking and PDF creation time do not change the work.
-function workKey(row) {
-  return JSON.stringify([row.slotKey, row.sharesStartBoundary, row.days, row.completedHours, row.collaborationHours, row.assignedTickets,
-    row.closedTickets, row.reopenedTickets, row.codeQuality, row.restrictedHoliday]);
+function indexWork(work, report, snapshot) {
+  // Match prior links by credited days, independent of employment edits outside the sprint.
+  const basis = snapshot.scoringVersion + "/" + scoringBasis(snapshot.plan);
+  if (!work.has(basis)) work.set(basis, new Map());
+  const ids = work.get(basis);
+  const workIds = snapshot.sprints.map((row, i) => {
+    const key = JSON.stringify([row.slotKey, row.sharesStartBoundary, row.days, observations(row, true),
+      row.codeQuality, row.restrictedHoliday]);
+    if (!ids.has(key)) ids.set(key, report.workIds?.[i] ?? report.id + "/" + i);
+    return ids.get(key);
+  });
+  return { period: period(snapshot.plan), slot: slot(snapshot), workIds };
 }
 
-function matchesLedger(snapshot, ledger) {
-  const usage = ledger[normalizeEmpId(snapshot.developer.empId)] ?? {};
+function content(snapshot, issued) {
+  const { sprints, plan, scope } = snapshot;
+  // For identical inputs the completed set alone determines changes to the printed outlook.
+  const completed = scope === "full" && completedSprints(sprints, plan.quarterStart, plan.quarterEnd, istDate(issued))
+    .map(row => row.slotKey);
+  return JSON.stringify({ ...snapshot, sprints: sprints.map(row => ({ ...row, ...observations(row, true) })), completed });
+}
+
+function matchesLedger(snapshot, ledger, developer) {
+  const usage = ledger[normalizeEmpId(developer.empId)] ?? {};
   return snapshot.sprints.every(({ days, restrictedHoliday }) =>
     (!restrictedHoliday || usage[restrictedHoliday.slice(0, 4)]?.date === restrictedHoliday) &&
     !days.some(date => usage[date.slice(0, 4)]?.date === date));
@@ -51,17 +70,16 @@ async function download(store, report, duplicate = false) {
   return Response.json({ id, filename, sha256, verified: true, pdf: btoa(binary), ...(duplicate && { duplicate }) });
 }
 
-async function loadReports(storage, reports) {
-  const loaded = [];
-  for (let i = 0; i < reports.length; i += 64) {
-    const batch = reports.slice(i, i + 64);
-    const entries = await storage.get(batch.map(r => snapshotKey(r.id)));
-    for (const report of batch) {
-      const { snapshot, workIds } = entries.get(snapshotKey(report.id));
-      loaded.push({ ...report, snapshot, workIds });
+function withdraw(state, report, scope) {
+  report.withdrawn = true;
+  if (scope === "sprint") {
+    for (const related of state.reports) {
+      if (related.workIds.includes(report.workIds[0])) related.withdrawn = true;
     }
   }
-  return loaded;
+  const active = new Set(state.reports.filter(r => !r.withdrawn).map(r => r.id));
+  state.approved = state.approved.filter(id => active.has(id));
+  state.official = state.official.filter(entry => entry.reportIds.every(id => active.has(id)));
 }
 
 function resultOf(selected) {
@@ -69,9 +87,10 @@ function resultOf(selected) {
   return assembleSnapshots(selected.map(r => r.snapshot));
 }
 
-async function save(store, data, developer, ledger, key, state, reports, reason) {
-  const { pdf, expectedRevision } = data;
+async function save(store, data, developer, ledger, key, state, loadReports, reason) {
+  const { pdf, expectedRevision, reviewedRevision } = data;
   if (!developer.active || developer.pending) return conflict("Select an active developer.");
+  if (reviewedRevision !== undefined && reviewedRevision !== state.revision) return stale();
   if (typeof data.filename !== "string" || !/^[^\\/:*?"<>|\u0000-\u001f]{1,200}\.pdf$/i.test(data.filename)) {
     return error("Use a PDF filename without a path.");
   }
@@ -96,20 +115,23 @@ async function save(store, data, developer, ledger, key, state, reports, reason)
       }
     }
   } catch (e) { return error(e.message); }
-  const history = reports.filter(r => period(r.snapshot) === period(snapshot));
-  const duplicate = history.find(r => same(snapshot, r.snapshot));
+  const history = await loadReports(state.reports.filter(r => r.period === period(snapshot.plan)));
+  const latest = history.at(-1);
+  const now = new Date();
+  const current = content(snapshot, now);
+  const duplicate = history.find(r => r.planVersion === latest.planVersion && r.slot === slot(snapshot) &&
+    current === content(r.snapshot, new Date(r.createdAt)));
   if (duplicate) return download(store, duplicate, true);
   if (expectedRevision !== undefined && expectedRevision !== state.revision) return stale();
-  if (!matchesLedger(snapshot, ledger)) return conflict("Check this developer’s restricted holiday usage.");
-  const latest = history.at(-1);
-  const changedPlan = latest && !same(latest.snapshot.plan, snapshot.plan);
+  if (!matchesLedger(snapshot, ledger, developer)) return conflict("Check this developer’s restricted holiday usage.");
+  const changedPlan = latest && !samePlan(latest.snapshot.plan, snapshot.plan);
   if (!latest || changedPlan) {
-    const { value } = await store.read("scoring");
+    const { value } = await store.read("scoring", raw => raw === null || validateConfig(raw));
     if (!same(snapshot.plan.config, reviveConfig(value ?? DEFAULT_CONFIG))) {
       return conflict("Shared settings changed. Reload and review the scoring basis.");
     }
   }
-  const prior = history.findLast(r => slot(r.snapshot) === slot(snapshot));
+  const prior = history.findLast(r => r.slot === slot(snapshot));
   const previous = changedPlan ? latest : prior;
   if (previous && expectedRevision === undefined) {
     return Response.json({ conflict: true, revision: state.revision, previous });
@@ -121,21 +143,16 @@ async function save(store, data, developer, ledger, key, state, reports, reason)
   const planVersion = (latest?.planVersion ?? 0) + Number(!latest || changedPlan);
   if (changedPlan) state.approved = state.approved.filter(id => !history.some(r => r.id === id));
   const work = new Map();
-  for (const item of history) {
-    if (item.snapshot.scoringVersion !== snapshot.scoringVersion ||
-        item.snapshot.plan.quarterBase !== snapshot.plan.quarterBase ||
-        item.snapshot.plan.dailyCapacity !== snapshot.plan.dailyCapacity ||
-        !same(item.snapshot.plan.config, snapshot.plan.config)) continue;
-    item.snapshot.sprints.forEach((row, i) => work.set(workKey(row), item.workIds[i]));
-  }
-  const workIds = snapshot.sprints.map((row, i) => work.get(workKey(row)) ?? id + "/" + i);
+  for (const item of history) indexWork(work, item, item.snapshot);
+  const index = indexWork(work, { id }, snapshot);
+  const { workIds } = index;
   if (history.some(r => r.withdrawn && r.snapshot.scope === "sprint" && workIds.includes(r.workIds[0]))) return withdrawn();
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   const sha256 = await fingerprint(new Blob([bytes]));
-  const createdAt = new Date().toISOString();
+  const createdAt = now.toISOString();
   const chunks = Math.ceil(bytes.length / CHUNK);
-  state.reports.push({ id, version, planVersion, createdAt, filename, sha256, chunks });
+  state.reports.push({ id, version, planVersion, createdAt, filename, sha256, chunks, ...index });
   if (previous) state.decisions.push({ action: "save", reportIds: [id], reason, createdAt });
   state.revision++;
   state.bytes += size({ snapshot, workIds });
@@ -150,53 +167,81 @@ async function save(store, data, developer, ledger, key, state, reports, reason)
 
 export async function archive(store, data, ledger) {
   const { action, developerId, developerRevision, reportIds, expectedRevision } = data ?? {};
-  if (!["save", "history", "download", "approve", "confirm", "withdraw"].includes(action)) return error("Choose an archive action.");
+  if (!["save", "history", "period", "download", "approve", "confirm", "withdraw"].includes(action)) return error("Choose an archive action.");
   const developer = (await readDevelopers(store)).find(d => d.id === developerId);
   if (!developer || developer.revision !== developerRevision) return conflict("Developer changed. Refresh and review.");
   const key = "archive:" + developerId;
   const { storage } = store.ctx;
   const state = await storage.get(key) ?? { revision: 0, bytes: 0, reports: [], approved: [], official: [], decisions: [] };
-  if (action === "download") return download(store, state.reports.find(r => r.id === data.reportId));
-  const reports = await loadReports(storage, state.reports);
-  const byId = id => reports.find(r => r.id === id);
+  const index = new Map(state.reports.map(r => [r.id, r]));
+  const byId = id => index.get(id);
+  const cache = new Map();
+  async function loadReports(reports) {
+    const missing = reports.filter(r => !cache.has(r.id));
+    for (let i = 0; i < missing.length; i += 64) {
+      const batch = missing.slice(i, i + 64);
+      const entries = await storage.get(batch.map(r => snapshotKey(r.id)));
+      for (const r of batch) {
+        const record = entries.get(snapshotKey(r.id));
+        if (!record?.snapshot) throw new Error("Archived snapshot missing.");
+        cache.set(r.id, record);
+      }
+    }
+    return reports.map(r => {
+      const { snapshot, workIds } = cache.get(r.id);
+      return { snapshot, workIds, ...r };
+    });
+  }
+  // Repair legacy links in memory. The next successful write persists only the index.
+  if (state.reports.some(r => !r.period)) {
+    const reports = await loadReports(state.reports);
+    const work = new Map();
+    for (const r of reports) Object.assign(byId(r.id), indexWork(work, r, r.snapshot));
+    for (const r of reports) {
+      if (r.withdrawn && r.snapshot.scope === "sprint") withdraw(state, byId(r.id), "sprint");
+    }
+  }
+  if (action === "download") return download(store, byId(data.reportId));
+  if (action === "period") {
+    const { quarterStart, quarterEnd } = data;
+    if (!isISODate(quarterStart) || !isISODate(quarterEnd) || quarterEnd < quarterStart) return error("Check the evaluation dates.");
+    if (expectedRevision !== undefined && expectedRevision !== state.revision) return stale();
+    const reports = await loadReports(state.reports.filter(r => r.period === period(data)));
+    return Response.json({ revision: state.revision, reports });
+  }
   if (action === "history") {
-    const assembled = await loadReports(storage, state.official.filter(o => o.resultId).map(o => ({ id: o.resultId })));
+    const reports = await loadReports(state.reports);
+    await loadReports(state.official.filter(o => o.resultId).map(o => ({ id: o.resultId })));
     const official = state.official.map(entry => {
-      const snapshot = entry.resultId ? assembled.find(r => r.id === entry.resultId).snapshot : byId(entry.reportIds[0]).snapshot;
-      const needsReview = entry.needsReview || !matchesLedger(snapshot, ledger) || !same(snapshot.plan.intervals, developer.intervals);
+      const { snapshot } = cache.get(entry.resultId ?? entry.reportIds[0]);
+      const needsReview = entry.needsReview || !matchesLedger(snapshot, ledger, developer) || !same(snapshot.plan.intervals, developer.intervals);
       return { ...entry, snapshot, needsReview };
     });
     return Response.json({ ...state, reports, official });
   }
   if (data.reason !== undefined && (typeof data.reason !== "string" || data.reason.length > 256)) return explain();
   const reason = data.reason?.trim() ?? "";
-  if (action === "save") return save(store, data, developer, ledger, key, state, reports, reason);
+  if (action === "save") return save(store, data, developer, ledger, key, state, loadReports, reason);
   if (expectedRevision !== state.revision) return stale();
-  if (!Array.isArray(reportIds) || !reportIds.length || reportIds.length > reports.length ||
+  if (!Array.isArray(reportIds) || !reportIds.length || reportIds.length > state.reports.length ||
       (action !== "confirm" && reportIds.length !== 1) || new Set(reportIds).size !== reportIds.length) {
     return error("Choose each report once.");
   }
-  const selected = reportIds.map(byId);
-  if (selected.some(r => !r || r.withdrawn)) return withdrawn();
+  const requested = reportIds.map(byId);
+  if (requested.some(r => !r || r.withdrawn)) return withdrawn();
+  const selected = await loadReports(requested);
   const [first] = selected;
   const decision = { action, reportIds, reason, createdAt: new Date().toISOString() };
   const changes = { [key]: state };
   if (action === "withdraw") {
     if (!reason) return explain();
-    for (const report of state.reports) {
-      if (report.id === first.id || (first.snapshot.scope === "sprint" && byId(report.id).workIds.includes(first.workIds[0]))) {
-        report.withdrawn = true;
-      }
-    }
-    const active = id => !state.reports.find(r => r.id === id).withdrawn;
-    state.approved = state.approved.filter(active);
-    state.official = state.official.filter(entry => entry.reportIds.every(active));
+    withdraw(state, requested[0], first.snapshot.scope);
   } else {
     if (selected.some(r => r.snapshot.developer.revision !== developer.revision)) {
       return conflict("The developer profile changed. Review and reissue the affected reports before approval.");
     }
-    const inPeriod = r => period(r.snapshot) === period(first.snapshot);
-    const latest = reports.findLast(inPeriod);
+    const inPeriod = r => r.period === first.period;
+    const latest = state.reports.findLast(inPeriod);
     if (selected.some(r => !inPeriod(r) || r.planVersion !== latest.planVersion)) return conflict("Choose the active plan.");
     const official = state.official.find(entry => inPeriod(byId(entry.reportIds[0])));
     const approved = state.approved.map(byId).filter(inPeriod);
@@ -213,20 +258,24 @@ export async function archive(store, data, ledger) {
       const issue = approvalError(snapshot);
       if (issue) return error(issue);
     } catch (e) { return error(e.message); }
-    if (!matchesLedger(snapshot, ledger)) return conflict("Review restricted holiday usage before approval.");
+    if (!matchesLedger(snapshot, ledger, developer)) return conflict("Review restricted holiday usage before approval.");
     if (action === "approve") {
-      const old = approved.find(r => slot(r.snapshot) === slot(snapshot));
+      const old = approved.find(r => r.slot === first.slot);
       if (old && !reason) return explain();
       state.approved = state.approved.filter(id => id !== old?.id);
       state.approved.push(first.id);
       if (official && !official.reportIds.some(id => byId(id).workIds.includes(first.workIds[0]))) official.needsReview = true;
     } else {
       const { quarterStart, quarterEnd } = snapshot.plan;
-      const overlap = state.official.some(entry => {
-        const plan = byId(entry.reportIds[0]).snapshot.plan;
-        return entry !== official && plan.quarterStart <= quarterEnd && plan.quarterEnd >= quarterStart;
+      const candidates = state.official.filter(entry => {
+        const [start, end] = byId(entry.reportIds[0]).period.split("/");
+        return entry !== official && start <= quarterEnd && end >= quarterStart;
       });
-      if (overlap) return conflict("Another official period overlaps these dates.");
+      const others = await loadReports(candidates.map(o => ({ id: o.resultId ?? o.reportIds[0] })));
+      const credited = new Set(snapshot.sprints.flatMap(s => s.days));
+      if (others.some(r => r.snapshot.sprints.some(s => s.days.some(date => credited.has(date))))) {
+        return conflict("Another official period credits the same working day.");
+      }
       if (!reason && (official || approved.some(r => !selected.some(s => s.workIds.includes(r.workIds[0]))))) return explain();
       state.official = state.official.filter(entry => entry !== official);
       // Freeze the assembled result so later scoring changes cannot rewrite a confirmed period.

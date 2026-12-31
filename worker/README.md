@@ -15,7 +15,7 @@ Tests use in-memory bindings and a test-only passkey. A production preview can c
 
 ## HTTP API
 
-Use HTTPS and send `Content-Type: application/json` for POST and PUT. Each configuration or ledger document and each PUT body is limited to 1 MiB. Holiday POST bodies are limited to 16 KiB and report POST bodies to 128 bytes.
+Use HTTPS and send `Content-Type: application/json` for POST and PUT. Each configuration or ledger document and each PUT body is limited to 1 MiB. Holiday POST bodies are limited to 16 KiB and verification POST bodies to 128 bytes. The archive request limit is 7 MiB.
 
 | Method and path | Access | Behavior |
 | --- | --- | --- |
@@ -26,10 +26,14 @@ Use HTTPS and send `Content-Type: application/json` for POST and PUT. Each confi
 | `POST /rh/claim` | Admin | Claims a date with `{ devKey, year, entry }`. Supply `previous` to move an existing claim. |
 | `POST /rh/release` | Admin | Releases the recorded date with `{ devKey, year, date }`. All three fields are required. |
 | `GET /developers`, `POST /developers` | Admin | List and maintain versioned profiles and resolve ID changes. |
-| `POST /archive` | Admin | Save, retrieve, approve, confirm and withdraw developer reports. |
+| `POST /archive` | Admin | List reports for a period, save, retrieve, approve, confirm and withdraw developer reports. |
 | `POST /reports/verify` | Public | Checks a fingerprint against the stored signature without creating a record. |
 
 ### Report signatures
+
+**Client compatibility.** Deploy the Worker before publishing the matching calculator. The authenticated archive is the only supported shared issuance path. Older tabs using `/reports/register` cannot sign reports. Preserve any draft inputs before refreshing those tabs. Previously signed PDFs still verify. A newer client that cannot load the period must stop issuance instead of bypassing review.
+
+Before issuance, send `POST /archive` with action `period`, developerId, developerRevision, quarterStart and quarterEnd. The response contains the archive revision and reports for those exact dates. Pass that revision as reviewedRevision on save. A concurrent change requires a fresh review. A changed report also requires expectedRevision and a reason. The Worker accepts existing 4.12 clients without reviewedRevision during rollout.
 
 Public verification accepts only a lowercase SHA-256 digest in `{ "sha256": "…" }` and returns a boolean `verified`. No PDF or employee data belongs on that route. The old registration route is closed. New issuance uses authenticated `POST /archive` with the save action, employee key and revision, structured snapshot, filename and base64 PDF. Identical retries fetch the original. Changes require comparing the previous version and submitting the expected archive revision and a reason. The browser checks the returned file before download. General user exports bypass the archive.
 

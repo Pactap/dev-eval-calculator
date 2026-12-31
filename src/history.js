@@ -61,7 +61,9 @@ function totals(snapshots) {
   const earned = sum(summaries, "ta"), allocated = sum(summaries, "tb");
   const results = snapshots.flatMap(s => s.sprintResults).filter(r => r.bp > 0);
   // Points are already prorated. Whole-sprint volumes cannot be split across periods.
-  const whole = results.filter(r => !r.leaks);
+  const whole = snapshots.flatMap(({ plan, sprints, sprintResults }) =>
+    sprintResults.filter((r, i) => r.bp > 0 && !r.leaks &&
+      sprints[i].startDate >= plan.quarterStart && sprints[i].endDate <= plan.quarterEnd));
   const used = sum(whole, "comp") + sum(whole, "collab"), capacity = sum(whole, "ah");
   const assigned = sum(whole, "assigned"), closed = sum(whole, "closed"), reopened = sum(whole, "reop");
   const grades = new Map();

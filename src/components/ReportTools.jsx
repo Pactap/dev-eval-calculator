@@ -96,7 +96,7 @@ export function ReportTools({ provisional, onChange, completed, single, onSingle
           ? "Choose General user for an unsigned copy or Admin to sign and save the report to private history."
           : "Choose General user for an unsigned copy or Admin to sign in this browser."}</small>
       </div>
-      <VerifyPdf />
+      <VerifyPdf key={unlocked} />
       <div className="report-notes">
         {warnings.length > 0 && <ul>{warnings.map(w => <li key={w}>{w}</li>)}</ul>}
         {unlocked && <details>

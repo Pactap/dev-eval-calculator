@@ -93,14 +93,27 @@ test("public exports are unsigned, Admin signs completed sprints, anyone can ver
   expect(text).toContain("PROVISIONAL");
   expect(text).toContain("Sprint 001 - Included");
   expect(text).not.toContain("Excluded");
-  await browser.route("**/archive", route => route.fulfill({ status: 503, json: {} }));
   await adminExport();
+  await expect(screen.getByRole("button", "Save and download")).toBeEnabled();
+  await browser.route("**/archive", route => route.fulfill({ status: 503, json: {} }));
   await screen.getByRole("button", "Save and download").tap();
   await expect(screen.getByText(/Could not generate PDF: Private storage unavailable/)).toBeVisible();
-  await screen.getByRole("button", "Sign out").tap();
-  await expect(browser.locator(".report-notes summary")).toHaveCount(0);
   const file = browser.locator(".pdf-verifier input");
   const result = browser.locator(".pdf-verifier [role=status]");
+  const delayed = Promise.withResolvers<void>();
+  await browser.route("**/reports/verify", async route => {
+    await delayed.promise;
+    await route.continue();
+  });
+  await file.setInputFiles([signed.absolutePath]);
+  await expect(result).toContainText("Checking PDF");
+  await screen.getByRole("button", "Sign out").tap();
+  await expect(browser.locator(".report-notes summary")).toHaveCount(0);
+  const response = browser.waitForResponse("**/reports/verify");
+  delayed.resolve();
+  await response;
+  await browser.unroute("**/reports/verify");
+  await expect(result).toHaveCount(0);
   await file.setInputFiles([signed.absolutePath]);
   await expect(result).toContainText("Admin signature verified");
   const changed = signed.absolutePath + ".changed.pdf";
@@ -149,6 +162,12 @@ test("local editing requires separate setup, confirmation and unlock after reloa
   await screen.getByRole("button", "Continue").tap();
   const pdf = await browser.waitForDownload(() => screen.getByRole("button", "Sign and download").tap(), { timeout: 45000 });
   expect(pdfText(pdf.absolutePath)).toContain("LOCAL ADMIN");
+  const named = pdf.absolutePath + ".LOCAL7.pdf";
+  writeFileSync(named, readFileSync(pdf.absolutePath));
+  await browser.locator(".pdf-verifier input").setInputFiles([named]);
+  await expect(browser.locator(".pdf-verifier [role=status]")).toContainText("LOCAL7.pdf");
+  await screen.getByRole("button", "Sign out").tap();
+  await expect(browser.locator(".pdf-verifier [role=status]")).toHaveCount(0);
   await browser.reload();
   await screen.getByRole("button", "Reports").tap();
   await browser.locator(".pdf-verifier input").setInputFiles([pdf.absolutePath]);
@@ -156,6 +175,7 @@ test("local editing requires separate setup, confirmation and unlock after reloa
 });
 
 test("shared editing requires Worker acceptance and keeps usage out of public settings", async ({ app, screen, browser }) => {
+  await browser.clock.install();
   await openShared({ app, screen, browser });
   const unlock = screen.getByRole("button", "Sign in");
   await screen.getByPlaceholder("Passkey").fill(secrets.get("local"));
@@ -172,9 +192,26 @@ test("shared editing requires Worker acceptance and keeps usage out of public se
   const saved = await browser.evaluate(async () => (await fetch(window.testApi + "/config")).json());
   expect(saved.codeQualityOptions[0].label).toBe("Excellent");
   expect(saved).not.toHaveProperty("usage");
+  const label = screen.getByLabel("Code Quality Grades row 1 label");
+  let writes = 0;
+  await browser.route({ method: "PUT", url: "**/config" }, route => {
+    writes++;
+    return route.continue();
+  });
+  await browser.clock.pauseAt(await browser.evaluate(() => Date.now() + 60000));
+  await label.fill("Unsaved draft");
+  await expect(browser.locator(".sync-indicator")).toContainText("Saving");
   await screen.getByRole("button", "Sign out").tap();
   await expect(browser.locator(".dev-usage")).toHaveCount(0);
   expect(await browser.evaluate(() => localStorage.getItem("devEvalAdmin.v1"))).toBeNull();
+  expect(await browser.evaluate(() => JSON.parse(localStorage.getItem("devEvalConfig.v1")).codeQualityOptions[0].label)).toBe("Excellent");
+  await screen.getByRole("link", "Admin sign in").tap();
+  await screen.getByPlaceholder("Passkey").fill(secrets.get("passkey"));
+  await unlock.tap();
+  await screen.getByRole("link", "Scoring rules").tap();
+  await browser.clock.fastForward(1500);
+  await expect(label).toHaveValue("Excellent");
+  expect(writes).toBe(0);
 });
 
 test("throttled authentication never opens private panels", async ({ app, screen, browser }) => {
@@ -196,6 +233,13 @@ test("conflicting saves preserve local edits and report stale settings", async (
   await label.fill("Local draft");
   await expect(browser.locator(".sync-indicator")).toContainText("Shared settings changed");
   await expect(label).toHaveValue("Local draft");
+  await screen.getByRole("button", "Sign out").tap();
+  await screen.getByRole("link", "Admin sign in").tap();
+  await screen.getByPlaceholder("Passkey").fill(secrets.get("passkey"));
+  await screen.getByRole("button", "Sign in").tap();
+  await screen.getByRole("link", "Scoring rules").tap();
+  await expect(label).toHaveValue("Outstanding");
+  await expect(browser.locator(".sync-indicator")).toContainText("Shared settings changed");
 });
 
 test("revoked access returns the console to sign in", async ({ app, screen, browser }) => {
