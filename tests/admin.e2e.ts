@@ -72,9 +72,16 @@ test("public exports are unsigned, Admin signs completed sprints, anyone can ver
     await expect(browser.locator("dialog")).toContainText("private history");
   }
   await adminExport();
+  await expect(screen.getByLabel("Manager observations")).toHaveValue("Excellent delivery");
+  await screen.getByLabel("Development goals").fill("Document release checks and handover");
+  await screen.getByRole("button", "Cancel").tap();
+  await expect(screen.getByLabel("Development goals")).toHaveValue("Document release checks and handover");
+  await adminExport();
+  await expect(screen.getByLabel("Development goals")).toHaveValue("Document release checks and handover");
   const signed = await browser.waitForDownload(() => screen.getByRole("button", "Save and download").tap(), { timeout: 45000 });
   expect(signed.suggestedFilename).toContain("Provisional-Test-Developer-Sprint-001-");
-  expect(pdfText(unsigned.absolutePath)).toContain("UNSIGNED");
+  const unsignedText = pdfText(unsigned.absolutePath);
+  expect(unsignedText).toContain("UNSIGNED");
   const text = pdfText(signed.absolutePath);
   expect(text).toContain("Performance Evaluation Centre v" + APP_VERSION);
   expect(text).toContain("ADMIN SIGNED");
@@ -83,11 +90,11 @@ test("public exports are unsigned, Admin signs completed sprints, anyone can ver
   for (const title of ["Score composition", "Achieved vs target", "Strengths", "Score contribution", "Parameter trends", "Hours utilization", "Ticket throughput"]) {
     expect(text).toContain(title);
   }
-  expect(text).toContain("Document release checks");
+  expect(text).toContain("Document release checks and handover");
   const link = readFileSync(signed.absolutePath, "latin1").match(/#verify\/([A-F0-9]{32})/);
   expect(link).toBeTruthy();
   expect(text).toContain("Report ID " + link![1]);
-  expect(pdfText(unsigned.absolutePath)).toContain("Report ID ");
+  expect(unsignedText).toContain("Report ID ");
   expect(text).toContain("PROVISIONAL");
   expect(text).toContain("Sprint 001 - Included");
   expect(text).not.toContain("Excluded");
@@ -182,7 +189,9 @@ test("local editing requires separate setup, confirmation and unlock after reloa
   await screen.getByRole("button", "Admin", { exact: true }).tap();
   await expect(screen.getByLabel("Admin passkey")).toHaveCount(0);
   const pdf = await browser.waitForDownload(() => screen.getByRole("button", "Sign and download").tap(), { timeout: 45000 });
-  expect(pdfText(pdf.absolutePath)).toContain("LOCAL ADMIN");
+  const text = pdfText(pdf.absolutePath);
+  expect(text).toContain("LOCAL ADMIN");
+  expect(text).toContain("Local private note");
   const named = pdf.absolutePath + ".LOCAL7.pdf";
   writeFileSync(named, readFileSync(pdf.absolutePath));
   await browser.locator(".pdf-verifier input").setInputFiles([named]);

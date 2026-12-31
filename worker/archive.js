@@ -1,6 +1,6 @@
 import { reviveConfig, validateConfig } from "../src/configValidation.js";
 import { DEFAULT_CONFIG } from "../src/constants.js";
-import { approvalError, assembleSnapshots, observations, recheckSnapshot, samePlan, scoringBasis } from "../src/lifecycle.js";
+import { approvalError, assembleSnapshots, normalizeFeedback, observations, recheckSnapshot, samePlan, scoringBasis } from "../src/lifecycle.js";
 import { fingerprint, validReportId } from "../src/reportSignatures.js";
 import { normalizeEmpId } from "../src/restrictedHolidays.js";
 import { completedSprints } from "../src/scoring.js";
@@ -43,7 +43,8 @@ function content(snapshot, issued) {
   // For identical inputs the completed set alone determines changes to the printed outlook.
   const completed = scope === "full" && completedSprints(sprints, plan.quarterStart, plan.quarterEnd, istDate(issued))
     .map(row => row.slotKey);
-  return JSON.stringify({ ...snapshot, sprints: sprints.map(row => ({ ...row, ...observations(row, true) })), completed });
+  return JSON.stringify({ ...snapshot, feedback: normalizeFeedback(snapshot.feedback),
+    sprints: sprints.map(row => ({ ...row, ...observations(row, true) })), completed });
 }
 
 function matchesLedger(snapshot, ledger, developer) {
@@ -129,6 +130,8 @@ async function save(store, data, developer, ledger, key, state, loadReports, rea
     }
     snapshot = recheckSnapshot(data.snapshot, developer);
     if (!same(data.snapshot, snapshot)) return error("Report data changed. Review and generate the PDF again.");
+    // Canonicalize only new writes. Approval rechecks must preserve older snapshots exactly.
+    snapshot.feedback = normalizeFeedback(snapshot.feedback);
     if (snapshot.scope !== "full") {
       for (const [i, sprint] of snapshot.sprints.entries()) {
         const issue = approvalError({ ...snapshot, scope: "sprint", sprints: [sprint], sprintResults: [snapshot.sprintResults[i]] });
@@ -140,8 +143,10 @@ async function save(store, data, developer, ledger, key, state, loadReports, rea
   const latest = history.at(-1);
   const now = new Date();
   const current = content(snapshot, now);
-  const duplicate = history.find(r => r.planVersion === latest.planVersion && r.slot === slot(snapshot) &&
+  const matches = history.filter(r => r.planVersion === latest.planVersion && r.slot === slot(snapshot) &&
     current === content(r.snapshot, new Date(r.createdAt)));
+  // Older versions may differ only by invisible whitespace. Never download a withdrawn copy.
+  const duplicate = matches.findLast(r => !r.withdrawn);
   if (duplicate) return download(store, duplicate, true);
   if (expectedRevision !== undefined && expectedRevision !== state.revision) return stale();
   if (!matchesLedger(snapshot, ledger, developer)) return conflict("Check this developer’s restricted holiday usage.");
@@ -152,22 +157,25 @@ async function save(store, data, developer, ledger, key, state, loadReports, rea
       return conflict("Shared settings changed. Reload and review the scoring basis.");
     }
   }
+  const id = crypto.randomUUID();
+  const work = new Map();
+  for (const item of history) indexWork(work, item, item.snapshot);
+  const index = indexWork(work, { id }, snapshot);
+  const { workIds } = index;
+  if (history.some(r => r.withdrawn && r.snapshot.scope === "sprint" && workIds.includes(r.workIds[0]))) {
+    return conflict("This report reuses withdrawn sprint work. Review and correct the sprint data before saving. Changing feedback alone cannot restore it.");
+  }
+  if (matches.length) return conflict("This version was withdrawn. Review the saved reports and correct the evaluation before saving a new version.");
   const prior = history.findLast(r => r.slot === slot(snapshot));
   const previous = changedPlan ? latest : prior;
   if (previous && expectedRevision === undefined) {
     return Response.json({ conflict: true, revision: state.revision, previous });
   }
   if (previous && !reason) return explain();
-  const id = crypto.randomUUID();
   const version = (prior?.version ?? 0) + 1;
   const filename = data.filename.slice(0, -4) + "-v" + version + "-" + id.slice(0, 8) + ".pdf";
   const planVersion = (latest?.planVersion ?? 0) + Number(!latest || changedPlan);
   if (changedPlan) state.approved = state.approved.filter(id => !history.some(r => r.id === id));
-  const work = new Map();
-  for (const item of history) indexWork(work, item, item.snapshot);
-  const index = indexWork(work, { id }, snapshot);
-  const { workIds } = index;
-  if (history.some(r => r.withdrawn && r.snapshot.scope === "sprint" && workIds.includes(r.workIds[0]))) return withdrawn();
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   const sha256 = await fingerprint(new Blob([bytes]));

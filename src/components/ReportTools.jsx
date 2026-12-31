@@ -99,8 +99,19 @@ function VerifyPdf({ hash }) {
   );
 }
 
+export function ManagerFeedback({ feedback, disabled, onChange, rows }) {
+  return <div className="manager-feedback">
+    {Object.entries({ observations: "Manager observations", goals: "Development goals" }).map(([key, label]) =>
+      <label key={key}>{label}
+        <textarea className="input" rows={rows} maxLength={600} value={feedback[key] || ""} autoComplete="off"
+          disabled={disabled} onChange={e => onChange({ ...feedback, [key]: e.target.value })} />
+      </label>
+    )}
+  </div>;
+}
+
 export function ReportTools({ verifyHash, provisional, onChange, completed, single, onSingle, total, locked, eligible, exporting,
-  blocked, onExport, employee, feedback, onFeedback, warnings }) {
+  blocked, onExport, employee, hasFeedback, feedbackFields, warnings }) {
   const { configApiEnabled, unlocked } = useConfig();
   return (
     <div className="card report-tools">
@@ -126,18 +137,11 @@ export function ReportTools({ verifyHash, provisional, onChange, completed, sing
       <div className="report-notes">
         {warnings.length > 0 && <ul>{warnings.map(w => <li key={w}>{w}</li>)}</ul>}
         {unlocked && <details>
-          <summary>Manager feedback <span>{feedback.observations || feedback.goals ? "Included in Admin PDF" : "Optional"}</span></summary>
-          <p>{employee
-            ? `Notes for ${employee} appear only in the signed ${provisional ? "provisional" : "full"} report. Reloading clears unsaved notes.`
-            : "Enter an Employee ID in Developer Details to add feedback."}</p>
-          <div>
-            {Object.entries({ observations: "Manager observations", goals: "Development goals" }).map(([key, label]) =>
-              <label key={key}>{label}
-                <textarea className="input" rows={3} maxLength={600} value={feedback[key] || ""}
-                  disabled={exporting || !employee} onChange={e => onFeedback({ ...feedback, [key]: e.target.value })} />
-              </label>
-            )}
-          </div>
+          <summary>Manager feedback <span>{hasFeedback ? "Included in Admin PDF" : "Optional"}</span></summary>
+          <p>{!employee ? (configApiEnabled ? "Select a developer to add feedback." : "Enter an Employee ID to add feedback.")
+            : provisional && !eligible ? "Choose a completed sprint to add feedback."
+            : `Review these notes for ${employee} when exporting as Admin. Unsaved notes clear on sign-out or reload.`}</p>
+          {feedbackFields}
         </details>}
       </div>
     </div>

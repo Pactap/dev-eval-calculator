@@ -1,4 +1,5 @@
 import { validateConfig } from "./configValidation.js";
+import { slotKey } from "./lifecycle.js";
 import { isISODate } from "./utils.js";
 
 // Check stored data before displaying private history. Never rescore old results with current rules.
@@ -8,7 +9,7 @@ export function validateHistory(history, developerId, periodOnly = false) {
   };
   const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value));
   const text = value => typeof value === "string";
-  const slot = value => text(value?.slotKey) && Number.isSafeInteger(value.number) &&
+  const slot = value => text(value?.slotKey) && value.slotKey === slotKey(value) && Number.isSafeInteger(value.number) &&
     isISODate(value.startDate) && isISODate(value.endDate) && value.startDate <= value.endDate;
   const snapshot = data => {
     check(developerId && data?.developer?.id === developerId && ["full", "sprint", "progress"].includes(data.scope));
@@ -20,6 +21,23 @@ export function validateHistory(history, developerId, periodOnly = false) {
     check(Array.isArray(sprints) && sprints.length && Array.isArray(sprintResults) && sprintResults.length === sprints.length &&
       sprints.every(s => slot(s) && text(s.nickname) && text(s.codeQuality) && Array.isArray(s.days)) &&
       sprintResults.every(r => Number.isFinite(r?.total) && Number.isFinite(r.bp) && text(r.cqO?.label)));
+    for (const [i, sprint] of sprints.entries()) {
+      check(typeof sprint.locked === "boolean" && (data.scope === "full" || sprint.locked));
+      if (sprint.locked) check(JSON.stringify(sprint.lockedResult) === JSON.stringify(sprintResults[i]));
+    }
+    const included = new Map(sprints.map(s => [s.slotKey, s.number]));
+    check(included.size === sprints.length && (data.scope !== "sprint" || sprints.length === 1));
+    // Only issued rows must match exactly once. Older plans can contain repeated unissued drafts.
+    const matched = new Set();
+    for (const planned of plan.slots) {
+      if (!included.has(planned.slotKey)) {
+        check(data.scope !== "full" || planned.exclusionReason);
+        continue;
+      }
+      check(!matched.has(planned.slotKey) && included.get(planned.slotKey) === planned.number);
+      matched.add(planned.slotKey);
+    }
+    check(matched.size === included.size);
     check(plan.config?.weights && Object.values(metrics).every(([, key]) => Array.isArray(plan.config[key])));
     try { validateConfig(plan.config); } catch { throw new Error("Invalid scoring rules in report history. Contact the administrator."); }
   };

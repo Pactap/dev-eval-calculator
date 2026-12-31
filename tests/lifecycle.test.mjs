@@ -4,7 +4,7 @@ import { generateSprintPeriods, evaluationEndFrom } from "../src/utils.js";
 import { createSprint, DEFAULT_CONFIG } from "../src/constants.js";
 import {
   approvalError, assembleSnapshots, eligibleDays, makeSnapshot, samePlan, reportDays, recheckSnapshot,
-  observations, resumeSprints, scoringBasis,
+  normalizeFeedback, observations, resumeSprints, scoringBasis,
 } from "../src/lifecycle.js";
 
 const developer = {
@@ -37,6 +37,15 @@ test("finite sprint scores cannot overflow the stored report total", () => {
 test("observation parsing accepts fractional hours and rejects long malformed input", () => {
   assert.equal(observations({ completedHours: ".5e1" }, true).completedHours, "5");
   assert.throws(() => observations({ completedHours: "7".repeat(100000) + "x" }), /non-negative/);
+});
+
+test("manager feedback matches visible lines without hiding invalid input or rewriting originals", () => {
+  const feedback = { observations: "  Delivery  notes\r\n\r\n\r\nReview  ", goals: "  \t " };
+  assert.deepEqual(normalizeFeedback(feedback), { observations: "Delivery  notes\n\nReview", goals: "" });
+  assert.throws(() => normalizeFeedback({ goals: " ".repeat(601) }), /Invalid report text/);
+  assert.throws(() => normalizeFeedback({ observations: 0 }), /Invalid report text/);
+  const legacy = full(sprints, { feedback });
+  assert.deepEqual(recheckSnapshot(legacy, developer).feedback, feedback);
 });
 
 test("multi-year progress resumes with the original dates, scores and open work", () => {
@@ -205,6 +214,9 @@ test("provisional work skips unfinished drafts, and still checks ownership of in
   assert.deepEqual(issue(first, draft).sprints, one(first).sprints);
   const later = {...last, locked:false};
   assert.deepEqual(issue(first, later, {...draft, startDate:"2026-04-13",endDate:"2026-04-15"}).sprints, one(first).sprints);
+  const future = { ...later, startDate: "2026-04-13" };
+  assert.deepEqual(issue(first, future, { ...future, number: 3 }).sprints, one(first).sprints);
+  assert.throws(() => issue(first, { ...first, number: 3, locked: false }), /overlap|plan/);
   assert.throws(() => issue(first, {...later,startDate:"2026-04-09"}), /overlap/);
   assert.throws(() => full([first,draft]), /valid/);
   assert.equal(one(last).sprints[0].sharesStartBoundary, true);

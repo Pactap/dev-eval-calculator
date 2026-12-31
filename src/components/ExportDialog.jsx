@@ -3,13 +3,13 @@ import { useConfig } from "../configStore.jsx";
 import { hasLocalPasskey } from "../localPasskey.js";
 import { validateHistory } from "../history.js";
 import { fetchOriginalPdf } from "../archiveClient.js";
-import { downloadBlob, sprintDigits } from "../utils.js";
+import { downloadBlob, sprintCoverage, sprintDigits } from "../utils.js";
 import { DeveloperPicker } from "./DeveloperDirectory.jsx";
 import "./ExportDialog.css";
 
 const issued = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Kolkata" });
 
-export function ExportDialog({ onClose, onIssue, developer, directory, manualId, missingEmployee, manualEmployee, scopeLabel, sprints, onEmployeeId, exporting, quarterStart, quarterEnd }) {
+export function ExportDialog({ onClose, onIssue, developer, directory, manualId, missingEmployee, manualEmployee, scopeLabel, sprints, onEmployeeId, exporting, quarterStart, quarterEnd, feedbackFields }) {
   const { configApiEnabled: shared, unlock, unlocked, adminRequest, sessionActive } = useConfig();
   const dialog = useRef(null);
   const request = useRef();
@@ -20,8 +20,6 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
   const busy = pending || exporting;
   const [retry, setRetry] = useState(0);
   const openCount = sprints.filter(s => !s.locked).length;
-  const first = sprintDigits(sprints[0]?.number);
-  const last = sprintDigits(sprints.at(-1)?.number);
   const login = step === "login" || (step === "ready" && !unlocked);
   const developerId = step === "ready" && unlocked && shared && developer?.id;
   const developerRevision = developer?.revision;
@@ -106,8 +104,9 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
     <h2 id="export-title">Export report</h2>
     <p>{scopeLabel} · {quarterStart} – {quarterEnd}</p>
     <div id="export-scope" className="export-dialog__summary">
-      <strong>{sprints.length === 1 ? "Sprint " + first : sprints.length + " sprints · " + first + " – " + last}</strong>
-      {manualId && (!missingEmployee || step !== "role") && <span>Employee ID · {manualId}</span>}
+      <strong>{sprints.length === 1 ? "Sprint " : sprints.length + " sprints · "}{sprintCoverage(sprints)}</strong>
+      {developerId ? <span>{developer.firstName} {developer.lastName} · {developer.empId}</span>
+        : manualId && (!missingEmployee || step !== "role") && <span>Employee ID · {manualId}</span>}
       {openCount > 0 && <span>{openCount} open. Scores can still change.</span>}
     </div>
     {step === "role" ? <>
@@ -142,8 +141,15 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
         : "Select the developer whose archive will hold this report."}</p>
       <DeveloperPicker {...directory} disabled={busy || directory.disabled} onHistory={null} />
     </> : <p role="status">{shared
-      ? <><strong>{developer.firstName} {developer.lastName} · {developer.empId}</strong><br />The signed PDF, scores and feedback will be saved in private history. A copy will download to this device.</>
+      ? <>The signed PDF, evaluation data and feedback will be saved in private history.
+        {period?.reports.length > 0 && " An exact match downloads the saved original."}
+        {period?.reports.some(r => r.withdrawn) && " Withdrawn reports cannot be downloaded."}</>
       : "This browser will sign and download the PDF. Verification works only in this browser profile."}</p>}
+    {step === "ready" && unlocked && (!shared || developerId) && <fieldset className="export-dialog__feedback" disabled={busy}>
+      <legend>Manager feedback <span>Optional</span></legend>
+      {feedbackFields}
+      <p>Visible to anyone with the signed PDF. Cancel keeps your draft.</p>
+    </fieldset>}
     {developerId && !period && !error && <p role="status">Checking saved reports…</p>}
     {developerId && period && (period.reports.length === 0
       ? <p role="status">No saved reports for this period.</p>
@@ -157,7 +163,7 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
               <strong>{label} v{report.version}</strong> · {report.withdrawn ? "Withdrawn" :
                 <>{summary.ta.toFixed(2)} / {summary.tb.toFixed(2)} points</>}
               <div>{time}</div>
-              {!report.withdrawn && scope !== "sprint" && <div>Sprints · {sprints.map(s => sprintDigits(s.number)).join(", ")}</div>}
+              {!report.withdrawn && scope !== "sprint" && <div>Sprints · {sprintCoverage(sprints)}</div>}
             </div>
             {!report.withdrawn && <button className="btn" disabled={busy} onClick={() => download(report)}
               aria-label={`Download previous ${label} v${report.version} · ${time}`}>Download previous</button>}

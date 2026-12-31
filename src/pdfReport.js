@@ -367,12 +367,59 @@ function heading(doc, title, y, size = 14) {
   doc.text(title, MARGIN.left, y);
 }
 
-function paragraph(doc, text, y, width) {
+export function wrapFeedback(text, maxWidth, measure) {
+  const lines = [];
+  let line = "";
+  for (const { segment } of new Intl.Segmenter().segment(text)) {
+    while (line && measure(line + segment) > maxWidth) {
+      const cut = line.lastIndexOf(" ") + 1 || line.length;
+      lines.push(line.slice(0, cut));
+      line = line.slice(cut);
+    }
+    line += segment;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+// The browser shapes scripts and emoji that the PDF's built-in Helvetica cannot draw.
+function unicodeFeedback(doc, text, y, width) {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !Intl.Segmenter) throw new Error("Use a current browser to print multilingual feedback.");
+  const font = "40px Geist, sans-serif";
+  ctx.font = font;
+  const maxWidth = width * 4 - 12;
+  for (const line of wrapFeedback(text, maxWidth, value => ctx.measureText(value).width)) {
+    const metrics = ctx.measureText(line);
+    if (metrics.width > maxWidth) throw new Error("A character in manager feedback is too wide to print. Edit the note and retry.");
+    const baseline = Math.ceil(metrics.actualBoundingBoxAscent) + 4;
+    canvas.width = Math.ceil(metrics.width) + 12;
+    canvas.height = baseline + Math.ceil(metrics.actualBoundingBoxDescent) + 4;
+    ctx.font = font;
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#57655d";
+    ctx.fillText(line, 6, baseline);
+    const height = canvas.height / 4;
+    y = ensureSpace(doc, y, height);
+    doc.addImage(canvas, "PNG", MARGIN.left, y - 10, canvas.width / 4, height);
+    y += Math.max(14, height);
+  }
+  return y;
+}
+
+function paragraph(doc, text, y, width, feedback = false) {
   doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(...MUTED);
-  for (const line of doc.splitTextToSize(A(text), width)) {
-    y = ensureSpace(doc, y, 4);
-    doc.text(line, MARGIN.left, y);
-    y += 14;
+  for (const part of (feedback ? text : A(text)).split(/\r\n?|\n/)) {
+    if (/[^\u0000-\u00ff]/.test(part)) {
+      y = unicodeFeedback(doc, part, y, width);
+      continue;
+    }
+    for (const line of doc.splitTextToSize(part, width)) {
+      y = ensureSpace(doc, y, 4);
+      doc.text(line, MARGIN.left, y);
+      y += 14;
+    }
   }
   return y;
 }
@@ -592,19 +639,20 @@ function addOutlook(doc, { insights, reportMeta, signed, shared, verificationUrl
   doc.addPage();
   heading(doc, "Performance outlook", MARGIN.top + 4, 18);
   let y = 140;
-  for (const [label, text] of [
+  for (const [label, text, feedback] of [
     ["Growth", insights.growth],
     ["Consistency", insights.consistency],
     ["Period estimate", insights.forecast],
     ["Points needed", insights.recovery],
     ["Data to check", insights.warnings.join("\n")],
-    ["Manager observations", reportMeta?.observations],
-    ["Development goals", reportMeta?.goals],
+    ["Manager observations", signed ? reportMeta?.observations : "", true],
+    ["Development goals", signed ? reportMeta?.goals : "", true],
   ]) {
     if (!text?.trim()) continue;
     y = ensureSpace(doc, y, 40);
     heading(doc, label, y, 12);
-    y = paragraph(doc, text.trim().replace(/\n{3,}/g, "\n\n"), y + 17, width) + 15;
+    const content = feedback ? text : text.trim().replace(/\n{3,}/g, "\n\n");
+    y = paragraph(doc, content, y + 17, width, feedback) + 15;
   }
   y = ensureSpace(doc, y, 110);
   doc.setDrawColor(...RULE).setLineWidth(1).line(MARGIN.left, y - 12, MARGIN.left + width, y - 12);

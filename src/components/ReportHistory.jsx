@@ -3,7 +3,7 @@ import { useConfig } from "../configStore.jsx";
 import { useNotify } from "../notify.jsx";
 import { validateHistory } from "../history.js";
 import { approvalError, assembleSnapshots } from "../lifecycle.js";
-import { sprintDigits, sprintLabel } from "../utils.js";
+import { sprintCoverage, sprintDigits, sprintLabel } from "../utils.js";
 import { HistoryTrends } from "./HistoryTrends.jsx";
 import "./ReportHistory.css";
 
@@ -84,7 +84,34 @@ function Evidence({ item, reports }) {
   </article>;
 }
 
-function Archive({ history, developer, busy, onResume, onDownload, onSave, onRefresh }) {
+const tabs = [
+  ["reports", "Reports"],
+  ["decisions", "Decision history"],
+  ["performance", "Official performance"],
+];
+
+function HistoryTabs({ active, onChange }) {
+  function navigate(event) {
+    const i = tabs.findIndex(([id]) => id === active);
+    const next = {
+      ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i + tabs.length - 1) % tabs.length,
+      Home: 0, End: tabs.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    onChange(tabs[next][0]);
+    event.currentTarget.children[next].focus();
+  }
+
+  return <div className="history__tabs" role="tablist" aria-label="Report history" onKeyDown={navigate}>
+    {tabs.map(([id, label]) => <button key={id} type="button" role="tab" id={"history-tab-" + id}
+      aria-controls={"history-panel-" + id} aria-selected={active === id} tabIndex={active === id ? 0 : -1}
+      className={"view-tabs__btn" + (active === id ? " view-tabs__btn--active" : "")}
+      onClick={() => onChange(id)}>{label}</button>)}
+  </div>;
+}
+
+function Archive({ tab, history, developer, busy, onResume, onDownload, onSave, onRefresh }) {
   const [review, onReview] = useState(null);
   const [filter, setFilter] = useState("");
   const [type, setType] = useState("");
@@ -130,98 +157,113 @@ function Archive({ history, developer, busy, onResume, onDownload, onSave, onRef
     const affected = report.snapshot.scope === "sprint" ? history.reports.filter(r =>
       !r.withdrawn && r.id !== report.id && r.workIds.includes(report.workIds[0])) : [];
     onReview({ title: "Withdraw report", action: "withdraw", items: [source(report)],
-      message: "Withdrawal blocks downloads and removes affected approvals and official results. No earlier version takes their place." +
+      message: "Withdrawal permanently blocks archive downloads and removes affected approvals and official results from trends. " +
+        "No earlier version replaces them automatically. Existing copies still verify as issued. Your reason stays in Decision history." +
+        (report.snapshot.scope === "sprint" ? " Reports using this sprint’s work are also withdrawn. Correct the sprint data before reissuing. Changing feedback alone won’t restore it." : "") +
         (affected.length ? " Also withdrawn · " + affected.map(r => version(r) + " · " + stamp(r.createdAt)).join(", ") : "") });
   }
 
   return <>
-    <div className="history__actions">
-      <label><span className="label">Period</span>
-        <select className="input" disabled={busy} value={filter} onChange={e => { setFilter(e.target.value); setSelected([]); }}>
-          <option value="">All periods</option>
-          {[...groups].map(([key, group]) => <option key={key} value={key}>{group.plan.quarterLabel} · {key}</option>)}
-        </select>
-      </label>
-      <label><span className="label">Report type</span>
-        <select className="input" disabled={busy} value={type} onChange={e => { setType(e.target.value); setSelected([]); }}>
-          <option value="">All types</option>
-          {Object.entries(types).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-      </label>
-      <button className="btn" disabled={busy || selected.length !== 2} onClick={() => onReview({
-        title: "Compare versions", items: selected.map((r, i) => ({ ...source(r), label: "Report " + (i + 1) })),
-      })}>Compare versions</button>
-      <span role="status">{rows.length} of {history.reports.length} reports · {selected.length} of 2 selected</span>
+    <div role="tabpanel" id="history-panel-reports" aria-labelledby="history-tab-reports"
+      className="history__reports" hidden={tab !== "reports"}>
+      <div className="history__actions">
+        <label><span className="label">Period</span>
+          <select className="input" disabled={busy} value={filter} onChange={e => { setFilter(e.target.value); setSelected([]); }}>
+            <option value="">All periods</option>
+            {[...groups].map(([key, group]) => <option key={key} value={key}>{group.plan.quarterLabel} · {key}</option>)}
+          </select>
+        </label>
+        <label><span className="label">Report type</span>
+          <select className="input" disabled={busy} value={type} onChange={e => { setType(e.target.value); setSelected([]); }}>
+            <option value="">All types</option>
+            {Object.entries(types).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <button className="btn" disabled={busy || selected.length !== 2} onClick={() => onReview({
+          title: "Compare versions", items: selected.map((r, i) => ({ ...source(r), label: "Report " + (i + 1) })),
+        })}>Compare versions</button>
+        <span role="status">{rows.length} of {history.reports.length} reports · {selected.length} of 2 selected</span>
+      </div>
+      {(!type || type === "sprint") && [...groups].map(([key, group]) => {
+        if (!group.approved.length || (filter && filter !== key)) return null;
+        const { approved, missing, set, error, official } = group;
+        const confirmed = set && official?.reportIds.length === set.reportIds.length &&
+          set.reportIds.every(id => official.reportIds.includes(id));
+        return <div key={key} className="history__set">
+          <div><strong>{group.plan.quarterLabel} · {key}</strong>
+            <div>{approved.length} of {approved.length + missing.length} required sprints approved
+              {missing.length ? " · Missing " + missing.map(s => sprintDigits(s.number)).join(", ") :
+                confirmed ? " · Official" : !error && " · Ready for period review"}</div>
+            {error && <div>{error}</div>}
+          </div>
+          {set && canResume && <button className="btn" disabled={busy} onClick={() => onResume(set.snapshot)}>Resume approved sprints</button>}
+          {set && !error && !missing.length && !confirmed && <button className="btn btn--primary" disabled={busy}
+            onClick={() => confirmResult(set, group)}>Confirm sprint set</button>}
+        </div>;
+      })}
+      {rows.length > 0 && <div className="history__list" role="region" tabIndex={0} aria-label="Archived reports">
+        <table className="settings-panel__table" aria-label="Saved versions">
+          <thead><tr><th>Compare</th><th>Report</th><th>Issued in India</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>{rows.map(r => {
+            const { scope, sprints, plan, summary } = r.snapshot;
+            const group = groups.get(period(r.snapshot));
+            const official = group.official?.reportIds.includes(r.id);
+            const approved = history.approved.includes(r.id);
+            const superseded = !official && !approved && history.decisions.some(d =>
+              (d.action === "approve" || d.action === "confirm") && d.reportIds.includes(r.id));
+            const blocked = r.planVersion !== group.planVersion ? "Previous plan" : scope !== "progress" && approvalError(r.snapshot);
+            const checked = selected.includes(r);
+            return <tr key={r.id}>
+              <td>{!r.withdrawn && <input type="checkbox" aria-label={"Compare " + version(r) + " · " + period(r.snapshot) + " · " + stamp(r.createdAt)}
+                checked={checked} disabled={busy || (!checked && selected.length === 2)}
+                onChange={() => setSelected(checked ? selected.filter(x => x !== r) : [...selected, r])} />}</td>
+              <th scope="row"><strong>{version(r)} · {plan.quarterLabel}</strong>
+                <div>{period(r.snapshot)}</div>
+                {!r.withdrawn && scope !== "sprint" && <div>Sprints · {sprintCoverage(sprints)}</div>}
+              </th>
+              <td>{stamp(r.createdAt)}{!r.withdrawn && <div>{points(summary.ta, summary.tb)} points</div>}</td>
+              <td>{r.withdrawn ? "Withdrawn" : <>
+                {official && <strong className="positive">Official{group.official.needsReview && " · Needs review"}</strong>}
+                {approved && <div>Approved sprint</div>}
+                {!approved && !official && (superseded ? "Superseded" : scope === "progress" ? "Provisional" : blocked ? "Draft" : "Awaiting review")}
+                {blocked && <div>{blocked}</div>}
+              </>}</td>
+              <td>{!r.withdrawn && <div className="history__actions" role="group" aria-label={version(r) + " · " + period(r.snapshot)}>
+                <button className="btn btn--sm" disabled={busy} onClick={() => view(r.id)}>View details</button>
+                <button className="btn btn--sm" disabled={busy} onClick={() => onDownload(r)}>Download PDF</button>
+                {canResume && <button className="btn btn--sm" disabled={busy} onClick={() => onResume(r.snapshot)}>Resume</button>}
+                {!blocked && scope === "sprint" && !approved && <button className="btn btn--sm btn--primary" disabled={busy}
+                  onClick={() => approve(r, group)}>Approve sprint</button>}
+                {!blocked && scope === "full" && !official && <button className="btn btn--sm btn--primary" disabled={busy}
+                  onClick={() => confirmResult(source(r), group, r)}>Confirm full report</button>}
+                <button className="btn btn--sm btn--danger" disabled={busy} onClick={() => withdraw(r)}>Withdraw</button>
+              </div>}</td>
+            </tr>;
+          })}</tbody>
+        </table>
+      </div>}
+      {!rows.length && <p role="status">No reports match these filters.</p>}
     </div>
-    {(!type || type === "sprint") && [...groups].map(([key, group]) => {
-      if (!group.approved.length || (filter && filter !== key)) return null;
-      const { approved, missing, set, error, official } = group;
-      const confirmed = set && official?.reportIds.length === set.reportIds.length &&
-        set.reportIds.every(id => official.reportIds.includes(id));
-      return <div key={key} className="history__set">
-        <div><strong>{group.plan.quarterLabel} · {key}</strong>
-          <div>{approved.length} of {approved.length + missing.length} required sprints approved
-            {missing.length ? " · Missing " + missing.map(s => sprintDigits(s.number)).join(", ") :
-              confirmed ? " · Official" : !error && " · Ready for period review"}</div>
-          {error && <div>{error}</div>}
+    <div role="tabpanel" id="history-panel-decisions" aria-labelledby="history-tab-decisions"
+      hidden={tab !== "decisions"} tabIndex={0}>
+      {!history.decisions.length && <p>No decisions recorded yet.</p>}
+      <ol className="history__decisions">{[...history.decisions].reverse().map((d, i) => <li key={i}>
+        <div className="history__decision">
+          <strong>{{ save: "Version saved", confirm: "Result confirmed", approve: "Sprint approved", withdraw: "Report withdrawn" }[d.action] ?? d.action}</strong>
+          <time dateTime={d.createdAt}>{stamp(d.createdAt)}</time>
         </div>
-        {set && canResume && <button className="btn" disabled={busy} onClick={() => onResume(set.snapshot)}>Resume approved sprints</button>}
-        {set && !error && !missing.length && !confirmed && <button className="btn btn--primary" disabled={busy}
-          onClick={() => confirmResult(set, group)}>Confirm sprint set</button>}
-      </div>;
-    })}
-    {rows.length > 0 && <div className="history__list" role="region" tabIndex={0} aria-label="Archived reports">
-      <table className="settings-panel__table" aria-label="Saved versions">
-        <thead><tr><th>Compare</th><th>Report</th><th>Issued in India</th><th>Status</th><th>Actions</th></tr></thead>
-        <tbody>{rows.map(r => {
-          const { scope, sprints, plan, summary } = r.snapshot;
-          const group = groups.get(period(r.snapshot));
-          const official = group.official?.reportIds.includes(r.id);
-          const approved = history.approved.includes(r.id);
-          const superseded = !official && !approved && history.decisions.some(d =>
-            (d.action === "approve" || d.action === "confirm") && d.reportIds.includes(r.id));
-          const blocked = r.planVersion !== group.planVersion ? "Previous plan" : scope !== "progress" && approvalError(r.snapshot);
-          const checked = selected.includes(r);
-          return <tr key={r.id}>
-            <td>{!r.withdrawn && <input type="checkbox" aria-label={"Compare " + version(r) + " · " + period(r.snapshot) + " · " + stamp(r.createdAt)}
-              checked={checked} disabled={busy || (!checked && selected.length === 2)}
-              onChange={() => setSelected(checked ? selected.filter(x => x !== r) : [...selected, r])} />}</td>
-            <th scope="row"><strong>{version(r)} · {plan.quarterLabel}</strong>
-              <div>{period(r.snapshot)}</div>
-              {!r.withdrawn && scope !== "sprint" && <div>Sprints · {sprints.map(s => sprintDigits(s.number)).join(", ")}</div>}
-            </th>
-            <td>{stamp(r.createdAt)}{!r.withdrawn && <div>{points(summary.ta, summary.tb)} points</div>}</td>
-            <td>{r.withdrawn ? "Withdrawn" : <>
-              {official && <strong className="positive">Official{group.official.needsReview && " · Needs review"}</strong>}
-              {approved && <div>Approved sprint</div>}
-              {!approved && !official && (superseded ? "Superseded" : scope === "progress" ? "Provisional" : blocked ? "Draft" : "Awaiting review")}
-              {blocked && <div>{blocked}</div>}
-            </>}</td>
-            <td>{!r.withdrawn && <div className="history__actions" role="group" aria-label={version(r) + " · " + period(r.snapshot)}>
-              <button className="btn btn--sm" disabled={busy} onClick={() => view(r.id)}>View details</button>
-              <button className="btn btn--sm" disabled={busy} onClick={() => onDownload(r)}>Download PDF</button>
-              {canResume && <button className="btn btn--sm" disabled={busy} onClick={() => onResume(r.snapshot)}>Resume</button>}
-              {!blocked && scope === "sprint" && !approved && <button className="btn btn--sm btn--primary" disabled={busy}
-                onClick={() => approve(r, group)}>Approve sprint</button>}
-              {!blocked && scope === "full" && !official && <button className="btn btn--sm btn--primary" disabled={busy}
-                onClick={() => confirmResult(source(r), group, r)}>Confirm full report</button>}
-              <button className="btn btn--sm btn--danger" disabled={busy} onClick={() => withdraw(r)}>Withdraw</button>
-            </div>}</td>
-          </tr>;
-        })}</tbody>
-      </table>
-    </div>}
-    {history.decisions.length > 0 && <details open>
-      <summary>Decision history ({history.decisions.length})</summary>
-      <div className="history__decisions">{[...history.decisions].reverse().map((d, i) => <div key={i} className="history__sprint">
-        <strong>{stamp(d.createdAt)} · {d.action}</strong> · {d.reportIds.map(id => {
+        {d.reportIds.map(id => {
           const r = reports.get(id);
-          return r ? version(r) + " · " + period(r.snapshot) + " · " + id : id;
-        }).join(", ")}
-        {d.reason && <div>{d.reason}</div>}
-      </div>)}</div>
-    </details>}
-    <HistoryTrends history={history} onView={view} />
+          return <div key={id}>{r ? version(r) + " · " + period(r.snapshot) : id}</div>;
+        })}
+        {d.reason && <p>{d.reason}</p>}
+        <details><summary>Archive record IDs</summary>{d.reportIds.map(id => <div key={id}>{id}</div>)}</details>
+      </li>)}</ol>
+    </div>
+    <div role="tabpanel" id="history-panel-performance" aria-labelledby="history-tab-performance"
+      hidden={tab !== "performance"} tabIndex={0}>
+      <HistoryTrends history={history} onView={view} />
+    </div>
     {review && <Review review={review} reports={reports} busy={busy} onClose={() => onReview(null)} onSave={onSave} onRefresh={onRefresh} />}
   </>;
 }
@@ -238,6 +280,7 @@ function Review({ review, reports, busy, onClose, onSave, onRefresh }) {
     return () => node.close();
   }, []);
   return <dialog className="card history__review" ref={dialog} aria-labelledby="history-review-title"
+    aria-describedby={message ? "history-review-message" : undefined}
     onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
     <form autoComplete="off" onSubmit={async e => {
       e.preventDefault();
@@ -246,7 +289,7 @@ function Review({ review, reports, busy, onClose, onSave, onRefresh }) {
       else onClose();
     }}>
       <h2 id="history-review-title">{title}</h2>
-      {message && <p>{message}</p>}
+      {message && <p id="history-review-message" role={action === "withdraw" ? "alert" : undefined}>{message}</p>}
       <div className="history__comparison">
         {items.map(item => <Evidence key={item.label} item={item} reports={reports} />)}
       </div>
@@ -269,6 +312,7 @@ export function ReportHistory({ developer, onResume, onDownload, onClose }) {
   const { adminRequest, sessionActive } = useConfig();
   const notify = useNotify();
   const [history, setHistory] = useState(null);
+  const [tab, setTab] = useState("reports");
   const [reload, setReload] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -335,6 +379,10 @@ export function ReportHistory({ developer, onResume, onDownload, onClose }) {
     {loading && <div role="status">Loading history…</div>}
     {error && <div role="alert" className="settings-panel__error">{error}</div>}
     {history && (!history.reports.length ? <div role="status">No reports yet for this developer.</div> :
-      <Archive history={history} developer={developer} onSave={save} onRefresh={refresh} onResume={onResume} onDownload={download} busy={busy} />)}
+      <>
+        <HistoryTabs active={tab} onChange={setTab} />
+        <Archive tab={tab} history={history} developer={developer} onSave={save} onRefresh={refresh}
+          onResume={onResume} onDownload={download} busy={busy} />
+      </>)}
   </section>;
 }

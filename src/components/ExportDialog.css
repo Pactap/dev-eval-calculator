@@ -40,6 +40,16 @@
 .export-dialog .report-actions { margin-top: 24px; justify-content: flex-end; }
 .export-dialog .dev-picker { margin-top: 10px; }
 .export-dialog .dev-picker__menu { position: static; margin-top: 4px; }
+.export-dialog__feedback {
+  margin: 20px 0 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.export-dialog__feedback legend { padding: 0; margin-bottom: 12px; font-size: 15px; font-weight: 600; }
+.export-dialog__feedback legend span { margin-left: 6px; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.export-dialog__feedback .manager-feedback { gap: 12px; }
+.export-dialog__feedback p { margin-top: 10px; }
 .export-dialog__history {
   max-height: 36vh;
   overflow-y: auto;

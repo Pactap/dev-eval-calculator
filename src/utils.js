@@ -144,6 +144,14 @@ export function downloadBlob(blob, filename) {
 export const istDate = stamp => stamp.toLocaleDateString("sv-SE", { timeZone: "Asia/Kolkata" });
 export const sprintDigits = number => String(number).padStart(3, "0");
 
+export function sprintCoverage(sprints) {
+  const first = sprints[0]?.number;
+  if (sprints.length > 1 && sprints.every((s, i) => s.number === first + i)) {
+    return sprintDigits(first) + " – " + sprintDigits(sprints.at(-1).number);
+  }
+  return sprints.map(s => sprintDigits(s.number)).join(", ");
+}
+
 export function sprintLabel({ number, nickname, name }) {
   const base = number == null ? name : `Sprint ${sprintDigits(number)}`;
   return nickname?.trim() ? `${base} - ${nickname.trim()}` : base;

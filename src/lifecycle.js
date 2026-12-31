@@ -39,7 +39,7 @@ export function scoringBasis({ quarterStart, quarterEnd, quarterBase, dailyCapac
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const slotKey = s => `${s.startDate}/${s.endDate}`;
+export const slotKey = s => `${s.startDate}/${s.endDate}`;
 const byStart = (a, b) => a.startDate.localeCompare(b.startDate) || a.endDate.localeCompare(b.endDate);
 
 function validRange(start, end) {
@@ -59,6 +59,11 @@ function checkRange(start, end) {
 function note(value = "") {
   if (typeof value !== "string" || value.length > 600) throw new Error("Invalid report text.");
   return value;
+}
+
+export function normalizeFeedback(feedback = {}) {
+  const clean = text => note(text).trim().replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n");
+  return { observations: clean(feedback.observations), goals: clean(feedback.goals) };
 }
 
 export function observations(s, normalize = false) {

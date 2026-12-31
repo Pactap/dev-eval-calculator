@@ -168,6 +168,81 @@ test("a three-year report with a shared holiday calendar fits the archive and ca
   assert.deepEqual((await call("history")).official[0].snapshot, report);
 });
 
+test("withdrawing a full report blocks its retry but preserves matching progress and sprint originals", async () => {
+  const { save, decide, call, verify } = setup();
+  const full = snapshot();
+  const progress = snapshot({ scope: "progress", included: [first] });
+  const sprint = single(first);
+  const original = await save(full);
+  const partial = await save(progress);
+  const individual = await save(sprint);
+  await decide("confirm", [original.id], 3);
+  assert.equal((await save(full)).id, original.id);
+  await decide("withdraw", [original.id], 4, reason);
+  assert.match((await save(full, {}, 409)).message, /version was withdrawn/);
+  await call("download", { reportId: original.id }, 409);
+  assert.deepEqual(await verify(original.sha256), { verified: true });
+  assert.equal((await save(progress)).id, partial.id);
+  assert.equal((await save(sprint)).id, individual.id);
+  const history = await call("history");
+  assert.equal(history.reports.length, 3);
+  assert.deepEqual(history.official, []);
+  const updated = snapshot({ feedback: { observations: "Corrected feedback" } });
+  assert.equal((await save(updated)).conflict, true);
+  await save(updated, { expectedRevision: history.revision, reason });
+  const corrected = await call("history");
+  assert.equal(corrected.reports.at(-1).version, 2);
+  assert.deepEqual(corrected.official, []);
+});
+
+test("withdrawn sprint work blocks all affected versions before requesting a reason", async () => {
+  const { save, decide, call } = setup();
+  const sprint = await save(single(first));
+  await save(snapshot());
+  await save(snapshot({ scope: "progress", included: [first] }));
+  await decide("withdraw", [sprint.id], 3, reason);
+  const feedback = { goals: "Changed notes only" };
+  for (const candidate of [single(first), snapshot(), snapshot({ scope: "progress", included: [first] }),
+    single(first, { feedback }), snapshot({ feedback }),
+    snapshot({ scope: "progress", included: [first], feedback })]) {
+    const result = await save(candidate, { reviewedRevision: 4 }, 409);
+    assert.match(result.message, /withdrawn sprint.*feedback/i);
+  }
+  assert.equal((await call("history")).revision, 4);
+  const updated = single({ ...first, completedHours: "23" }, { feedback });
+  assert.equal((await save(updated)).conflict, true);
+  await save(updated, { expectedRevision: 4, reason });
+});
+
+test("visible feedback controls duplicate detection without rewriting earlier approvals or originals", async () => {
+  const { save, call, decide, records } = setup();
+  const old = await save(snapshot({ feedback: { observations: "  ", goals: "\r\n" } }));
+  const stored = records.get("snapshot:" + old.id).snapshot;
+  assert.deepEqual(stored.feedback, { observations: "", goals: "" });
+  stored.feedback = { observations: "\t", goals: " \n" }; // Before feedback normalization.
+  await decide("confirm", [old.id], 1);
+  assert.equal((await save(snapshot())).id, old.id);
+  const notes = snapshot({ feedback: { goals: "  Plan\r\n\r\n\r\nReview  " } });
+  assert.equal((await save(notes)).conflict, true);
+  const next = await save(notes, { expectedRevision: 2, reason });
+  assert.equal((await save(snapshot({ feedback: { goals: "Plan\n\nReview" } }))).id, next.id);
+  const history = await call("history");
+  assert.equal(history.reports.length, 2);
+  assert.deepEqual(history.official[0].snapshot.feedback, { observations: "\t", goals: " \n" });
+  assert.equal((await call("download", { reportId: old.id })).pdf, old.pdf);
+});
+
+test("invisible differences in older versions cannot hide an active original or revive a withdrawn one", async () => {
+  const { save, decide, records } = setup();
+  const firstCopy = await save(snapshot());
+  const secondCopy = await save(snapshot({ feedback: { goals: "Legacy note" } }), { expectedRevision: 1, reason });
+  records.get("snapshot:" + secondCopy.id).snapshot.feedback.goals = " ";
+  await decide("withdraw", [firstCopy.id], 2, reason);
+  assert.equal((await save(snapshot())).id, secondCopy.id);
+  await decide("withdraw", [secondCopy.id], 3, reason);
+  await save(snapshot(), {}, 409);
+});
+
 test("document versions reuse evidence, competing corrections require current comparison and reason", async () => {
   const { save, call, decide } = setup();
   const old = await save(snapshot());

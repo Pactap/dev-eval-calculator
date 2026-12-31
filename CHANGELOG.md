@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 The format is inspired by Keep a Changelog, and this project follows semantic versioning.
 
+## 4.15.0 - 2026-12-31
+
+- Switch between Reports, Decision history and Official performance in the developer archive. Filters and selected versions stay in place.
+- Review manager feedback before signing. The workspace and Admin export share a draft for each developer, period and sprint selection. General user PDFs exclude feedback.
+- Resume the original report type and check saved sprint dates and locked scores before replacing the workspace.
+- Show gaps in sprint coverage, preserve multilingual feedback in signed PDFs and avoid new versions for whitespace-only edits.
+- Explain how to correct withdrawn sprint work before asking for a revision reason.
+
 ## 4.14.0 - 2026-12-31
 
 - Verify shared Admin issuance directly from a QR code. Compare the original PDF with its registered fingerprint to check the exact file.

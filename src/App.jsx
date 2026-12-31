@@ -10,7 +10,7 @@ const AnalyticsView = lazy(() => import("./components/AnalyticsView.jsx").then(m
 import { QuarterConfig } from "./components/QuarterConfig.jsx";
 import { SprintCard } from "./components/SprintCard.jsx";
 import { ExportDialog } from "./components/ExportDialog.jsx";
-import { ReportTools, ReportScope } from "./components/ReportTools.jsx";
+import { ManagerFeedback, ReportTools, ReportScope } from "./components/ReportTools.jsx";
 import { ReportSummary } from "./components/ReportSummary.jsx";
 import { reportInsights } from "./reportInsights.js";
 import { QuarterlySummary } from "./components/QuarterlySummary.jsx";
@@ -20,7 +20,7 @@ import { Framework } from "./components/Framework.jsx";
 import { sprintCompanyHolidays } from "./availability.js";
 import { APP_VERSION } from "./version.js";
 import { DeveloperPicker } from "./components/DeveloperDirectory.jsx";
-import { eligibleDays, reportDays, samePlan, scoringBasis, isEmployed, makeSnapshot, observations, resumeSprints } from "./lifecycle.js";
+import { eligibleDays, reportDays, samePlan, scoringBasis, isEmployed, makeSnapshot, normalizeFeedback, observations, resumeSprints } from "./lifecycle.js";
 import { newReportId } from "./reportSignatures.js";
 import { archivePdf, fetchOriginalPdf } from "./archiveClient.js";
 import pactap from "./pactap.svg";
@@ -253,7 +253,7 @@ export default function DevEvaluationCalculator() {
         setQuarterBase(d.quarterBase);
         setDailyCapacity(d.dailyCapacity);
         setReportMeta(d.manualMeta);
-        setFeedback(d.feedback);
+        setFeedback({});
         setProvisional(d.provisional);
         setSingle("");
         publicDraft.current = null;
@@ -261,7 +261,7 @@ export default function DevEvaluationCalculator() {
       return;
     }
     if (!publicDraft.current) publicDraft.current = { sprints, quarterStart, quarterEnd, endEdited,
-      quarterLocked, quarterBase, dailyCapacity, manualMeta, feedback, provisional };
+      quarterLocked, quarterBase, dailyCapacity, manualMeta, provisional };
     if (!shared) return;
     let cancelled = false;
     setLoading(true);
@@ -661,6 +661,10 @@ export default function DevEvaluationCalculator() {
 
   const scope = !provisional ? "full" : single ? "sprint" : "progress";
   const feedbackKey = feedbackId(selected?.id || employee, quarterStart, quarterEnd, scope, report.sprints);
+  const notes = feedback[feedbackKey] || {};
+  const feedbackFields = unlocked && employee && <ManagerFeedback key={feedbackKey} rows={exportChoice ? 2 : 3}
+    feedback={notes} disabled={exporting || !report.sprints.length}
+    onChange={value => setFeedback(f => ({ ...f, [feedbackKey]: value }))} />;
   const scopeProps = { provisional, onChange: value => { setProvisional(value); setSingle(""); },
     completed: shared ? report.completed : null, single, onSingle: setSingle };
   const directory = {
@@ -705,6 +709,14 @@ export default function DevEvaluationCalculator() {
         restrictedHolidayKey: claim && !stale ? devKeyOf(d) : "",
       };
     });
+    const savedSlots = new Set(snapshot.sprints.map(s => s.slotKey));
+    const restored = rows.filter(s => savedSlots.has(s.slotKey));
+    if (!restored.length || restored.length !== snapshot.sprints.length) {
+      notify.error("Saved sprints do not match the plan. Your workspace is unchanged.");
+      return;
+    }
+    const sprintId = snapshot.scope === "sprint" ? String(restored[0].id) : "";
+    const key = feedbackId(d.id, plan.quarterStart, plan.quarterEnd, snapshot.scope, restored);
     choose(d, "current");
     if (changedLeave) notify.warning("A holiday claim changed. Review open sprints before locking.");
     window.location.hash = "workspace";
@@ -717,12 +729,9 @@ export default function DevEvaluationCalculator() {
     setSprints(rows);
     setReportMeta(m => ({ ...m, quarterLabel: plan.quarterLabel === "Multi-quarter" ? "" : plan.quarterLabel }));
     setShowReports(true);
-    setSingle("");
-    setProvisional(false);
     notify.success("Evaluation restored. Review open sprints before saving another version.");
-    const savedSlots = new Set(snapshot.sprints.map(s => s.slotKey));
-    const restored = rows.filter(s => savedSlots.has(s.slotKey));
-    const key = feedbackId(d.id, plan.quarterStart, plan.quarterEnd, snapshot.scope, restored);
+    setProvisional(snapshot.scope !== "full");
+    setSingle(sprintId);
     setFeedback({ [key]: snapshot.feedback });
   };
   const downloadOriginal = async report => {
@@ -771,7 +780,7 @@ export default function DevEvaluationCalculator() {
       return;
     }
     if (signed === undefined) {
-      setExportChoice({ manualId: employee, feedbackKey });
+      setExportChoice({ manualId: employee });
       return;
     }
     if (signed && !unlocked) {
@@ -785,9 +794,10 @@ export default function DevEvaluationCalculator() {
       if ([report.summary, ...report.sprintResults].some(row => Object.values(row).some(v => typeof v === "number" && !Number.isFinite(v)))) {
         throw new Error("Check hours, ticket counts and scores. One or more values are outside the supported range.");
       }
+      const reportFeedback = signed ? normalizeFeedback(notes) : {};
       const snapshot = signed && shared && makeSnapshot({
         developer: selected, quarterStart, quarterEnd, quarterLabel: reportMeta.quarterLabel, quarterBase,
-        dailyCapacity, config, sprints: sprintsWithWD, included, scope, feedback: feedback[feedbackKey],
+        dailyCapacity, config, sprints: sprintsWithWD, included, scope, feedback: reportFeedback,
       });
       const reportId = await newReportId();
       const link = signed && configApiEnabled
@@ -806,7 +816,7 @@ export default function DevEvaluationCalculator() {
         quarterStart, quarterEnd, quarterBase, dailyCapacity, holidayNames, restrictedHolidayPool,
         holidays: provisional ? included.flatMap(s => sprintCompanyHolidays(s)) : holidays,
         totalWorkingDays, dailyRate, config, ...report, ...issued, ...link, reportId, individual: scope === "sprint",
-        reportMeta: { ...reportMeta, ...(signed && feedback[feedbackKey]) }, generatedAt, provisional, signed, shared: configApiEnabled,
+        reportMeta: { ...reportMeta, ...reportFeedback }, generatedAt, provisional, signed, shared: configApiEnabled,
       });
       if (unlocked && !sessionActive()) return;
       if (snapshot) {
@@ -826,9 +836,11 @@ export default function DevEvaluationCalculator() {
               ? "Completed sprints in the outlook changed from " + priorCount + " to " + report.completed.length + "." : "",
             removed.length ? "Removed rows — " + removed.join(", ") : "",
             changed.length ? "Updated rows — " + changed.join(", ") : "",
-            JSON.stringify(prev.feedback) !== JSON.stringify(snapshot.feedback) ? "Manager feedback changed." : "",
+            JSON.stringify(normalizeFeedback(prev.feedback)) !== JSON.stringify(snapshot.feedback) ? "Manager feedback changed." : "",
             !samePlan(prev.plan, snapshot.plan) ? "Plan change clears current sprint approvals for this period. Review the previous official result separately." : "",
-            "Enter a reason to save a separate version. The original stays available.",
+            prior.withdrawn
+              ? "The previous version was withdrawn. Enter a reason to save a separate version. The original remains withdrawn."
+              : "Enter a reason to save a separate version. The original stays available.",
           ];
           return window.prompt(details.filter(Boolean).join("\n"));
         }, reviewedPeriod, reportId);
@@ -941,8 +953,8 @@ export default function DevEvaluationCalculator() {
             <ReportTools key={selected?.id ?? "guest"} verifyHash={verifyHash} {...scopeProps} total={sprints.length}
               locked={lockedCount} eligible={report.eligible} exporting={exporting}
               blocked={exportBlocked} onExport={() => handleExportPdf()}
-              employee={employee} feedback={feedback[feedbackKey] || {}}
-              onFeedback={notes => setFeedback(f => ({ ...f, [feedbackKey]: notes }))}
+              employee={employee} hasFeedback={Boolean(notes.observations?.trim() || notes.goals?.trim())}
+              feedbackFields={!exportChoice && feedbackFields}
               warnings={reportWarnings} />
             {preview && (
               <div className="report-view-heading">
@@ -1108,6 +1120,7 @@ export default function DevEvaluationCalculator() {
         {exportChoice && <ExportDialog quarterStart={quarterStart} quarterEnd={quarterEnd}
           scopeLabel={scope === "full" ? "Full evaluation" : scope === "sprint" ? "Individual sprint" : "Provisional progress"}
           onClose={() => setExportChoice(null)} onIssue={handleExportPdf} exporting={exporting}
+          feedbackFields={feedbackFields}
           developer={selected || null} manualId={exportEmployee} missingEmployee={!exportChoice.manualId} manualEmployee={manualMeta.empId} sprints={report.sprints}
           onEmployeeId={empId => setReportMeta(meta => ({ ...meta, empId }))}
           directory={{
@@ -1118,11 +1131,6 @@ export default function DevEvaluationCalculator() {
               if (exportEmployee && d.empId !== exportEmployee) return;
               notify.clear();
               setPerson(d);
-              const notes = feedback[exportChoice.feedbackKey];
-              if (notes && d.empId === exportChoice.manualId) {
-                const key = feedbackId(d.id, quarterStart, quarterEnd, scope, report.sprints);
-                setFeedback(f => ({ ...f, [key]: notes }));
-              }
             },
           }} />}
         </>}

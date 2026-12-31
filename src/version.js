@@ -1,9 +1,22 @@
 // Single source of truth for the app version and its history.
 // Bump APP_VERSION and prepend a CHANGELOG entry on every release
 // (semantic versioning: MAJOR.MINOR.PATCH).
-export const APP_VERSION = "4.14.0";
+export const APP_VERSION = "4.15.0";
 
 export const CHANGELOG = [
+  {
+    version: "4.15.0",
+    date: "2026-12-31",
+    title: "Archive tabs and manager feedback at export",
+    type: "minor",
+    changes: [
+      "Switch between Reports, Decision history and Official performance in the developer archive. Filters and selected versions stay in place.",
+      "Review manager feedback before signing. The workspace and Admin export share a draft for each developer, period and sprint selection. General user PDFs exclude feedback.",
+      "Resume the original report type and check saved sprint dates and locked scores before replacing the workspace.",
+      "Show gaps in sprint coverage, preserve multilingual feedback in signed PDFs and avoid new versions for whitespace-only edits.",
+      "Explain how to correct withdrawn sprint work before asking for a revision reason.",
+    ],
+  },
   {
     version: "4.14.0",
     date: "2026-12-31",

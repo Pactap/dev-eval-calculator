@@ -1,9 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { sprintCoverage } from "../src/utils.js";
 import { sprintCompanyHolidays } from "../src/availability.js";
 import { completedSprints } from "../src/scoring.js";
-import { reportFileName } from "../src/pdfReport.js";
+import { reportFileName, wrapFeedback } from "../src/pdfReport.js";
 import { localReport, validatePdf, newReportId, validReportId, fingerprint, signFingerprint, verifyFingerprint } from "../src/reportSignatures.js";
+
+test("export review identifies gaps in sprint coverage", () => {
+  const coverage = (...numbers) => sprintCoverage(numbers.map(number => ({ number })));
+  assert.equal(coverage(7), "007");
+  assert.equal(coverage(7, 8, 9), "007 – 009");
+  assert.equal(coverage(7, 9, 10), "007, 009, 010");
+  assert.equal(coverage(7, 8, 10), "007, 008, 010");
+});
+
+test("multilingual feedback wraps at words without splitting graphemes or losing symbols", () => {
+  const clusters = text => Array.from(new Intl.Segmenter().segment(text), s => s.segment);
+  const measure = text => clusters(text).length;
+  const note = "Good ≥ 80% · काम 👩🏽‍💻 " + "परीक्षण".repeat(70);
+  const lines = wrapFeedback(note, 12, measure);
+  assert.equal(lines[0], "Good ≥ 80% ");
+  assert.ok(lines.every(line => measure(line) <= 12));
+  assert.deepEqual(lines.flatMap(clusters), clusters(note));
+});
 
 test("sign-out during local signing prevents a receipt from being persisted", async () => {
   let active = true;

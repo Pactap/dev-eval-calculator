@@ -33,6 +33,33 @@ test("archive responses must belong to this developer and include complete snaps
   assert.throws(() => validateHistory(period, "one", true), /incomplete/);
 });
 
+test("resume requires exactly one matching plan slot per saved sprint, including in period previews", () => {
+  const saved = { ...report(2), createdAt: "2026-03-01T00:00:00Z", workIds: ["1"], planVersion: 1,
+    filename: "report.pdf", sha256: "a".repeat(64) };
+  saved.snapshot.scope = "sprint";
+  const draft = { number: 2, startDate: "2026-03-01", endDate: "2026-03-02", slotKey: "2026-03-01/2026-03-02" };
+  saved.snapshot.plan.slots.push(draft, { ...draft, number: 3 });
+  const history = { revision: 1, reports: [saved], approved: [], decisions: [], official: [] };
+  assert.equal(validateHistory(history, "one"), history);
+  for (const change of [
+    s => { delete s.sprints[0].lockedResult; },
+    s => { s.sprints[0].lockedResult.total += 5; },
+    s => { s.sprints[0].locked = false; },
+    s => { s.sprints[0].slotKey = "unknown"; },
+    s => { s.plan.slots.shift(); },
+    s => { s.plan.slots.push({ ...s.plan.slots[0], number: 4 }); },
+    s => { s.sprints[0].number = 7; },
+    s => { s.sprints[0].startDate = "2026-02-02"; },
+    s => { s.scope = "full"; },
+  ]) {
+    const invalid = structuredClone(history);
+    change(invalid.reports[0].snapshot);
+    for (const periodOnly of [false, true]) {
+      assert.throws(() => validateHistory(invalid, "one", periodOnly), /inconsistent/);
+    }
+  }
+});
+
 test("separate approved sprint results include only current selections in the requested periods", () => {
   const a = report(1), b = report(2), c = report(3);
   for (const r of [a, b, c]) r.snapshot.scope = "sprint";

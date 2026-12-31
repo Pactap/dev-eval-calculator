@@ -2679,10 +2679,11 @@ body {
 .report-notes { grid-column: 1 / -1; border-top: 1px solid var(--border-default); padding: 0 var(--inset); }
 .report-notes summary { cursor: pointer; font-size: 14px; font-weight: 600; padding: 14px 0; }
 .report-notes summary span { font-size: 12px; margin-left: 6px; font-weight: 400; color: var(--text-secondary); }
-.report-notes details > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 16px; margin-bottom: 16px; }
+.manager-feedback { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.report-notes .manager-feedback { margin-bottom: 16px; }
 .report-notes details p { margin-top: 0; }
-.report-notes label { font-size: 13px; font-weight: 600; }
-.report-notes textarea { display: block; font: 400 14px/1.5 var(--font-sans); resize: vertical; margin-top: 6px; }
+.manager-feedback label { font-size: 13px; font-weight: 600; }
+.manager-feedback textarea { display: block; font: 400 14px/1.5 var(--font-sans); resize: vertical; margin-top: 6px; }
 .report-notes ul { padding-left: 18px; margin: 14px 0 0; color: var(--warning); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .report-view-heading a { font-size: 13px; font-weight: 600; color: var(--accent); text-underline-offset: 3px; }
 #report-charts { scroll-margin-top: 16px; }

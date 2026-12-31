@@ -107,8 +107,7 @@ export function HistoryTrends({ history, onView }) {
   const periods = all.filter(p => pair ? p.id === start || p.id === end : p.id >= start && p.id <= end);
   const { count, combined, differences, change } = comparePeriods(periods);
   const options = all.map(p => <option key={p.id} value={p.id}>{p.plan.quarterLabel} · {dates(p.plan)}</option>);
-  return <section className="trends" aria-label="Official performance">
-    <h3>Official performance</h3>
+  return <div className="trends">
     {all.length > 1 && <div className="trends__filters">
       <label>From<select className="input" value={start} onChange={e => {
         setFrom(e.target.value);
@@ -130,5 +129,5 @@ export function HistoryTrends({ history, onView }) {
     </div>
     {count > 0 && <p>Attainment is earned points divided by allocated points. The line marks 100%.</p>}
     <PeriodTable periods={periods} sprints={approvedSprints(history, periods)} onView={onView} />
-  </section>;
+  </div>;
 }
