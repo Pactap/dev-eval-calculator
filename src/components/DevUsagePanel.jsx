@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useConfig } from "../configStore.jsx";
+import { useNotify } from "../notify.jsx";
 import { formatDate } from "../utils.js";
-import { normalizeEmpId, canonicalEmpId, rhConflicts } from "../restrictedHolidays.js";
+import { normalizeEmpId, canonicalEmpId, isValidEmpId } from "../restrictedHolidays.js";
 import { DeveloperPicker } from "./DeveloperDirectory.jsx";
 
 /**
@@ -12,7 +13,8 @@ import { DeveloperPicker } from "./DeveloperDirectory.jsx";
  * This panel only renders when unlocked, so every write is passkey-protected.
  */
 export function DevUsagePanel({ directory }) {
-  const { config, configApiEnabled, rhLedger, rhUsage, claimRh, releaseRh } = useConfig();
+  const { config, configApiEnabled, rhLedger, rhUsage, claimRh, releaseRh, sessionActive } = useConfig();
+  const notify = useNotify();
   const pool = [...(config.restrictedHolidayPool || [])].sort((a, b) => a.date.localeCompare(b.date));
 
   const [manualId, setManualId] = useState("");
@@ -20,7 +22,13 @@ export function DevUsagePanel({ directory }) {
   const selected = directory?.developers.find(d => d.id === usageId);
   const empId = directory ? selected?.empId || "" : manualId;
   const [selDate, setSelDate] = useState("");
-  const [status, setStatus] = useState(null); // { type, msg }
+  const [status, setStatus] = useState(null);
+  function feedback(type, msg) {
+    if (!sessionActive()) return;
+    setStatus({ type, msg });
+    if (type === "ok") notify.success(msg);
+    else notify.error(msg);
+  }
   const [busy, setBusy] = useState(false);
   const blocked = busy || directory?.disabled || directory?.loading || !!directory?.error;
   const people = new Map(directory?.developers.map(d => [normalizeEmpId(d.empId), d]));
@@ -40,55 +48,58 @@ export function DevUsagePanel({ directory }) {
   const optionLabel = (e) => `${e.label} · ${formatDate(e.date)} · ${e.date.slice(0, 4)}`;
 
   const add = async () => {
+    if (blocked) return;
     const devKey = normalizeEmpId(empId);
     const canonId = canonicalEmpId(empId);
-    if (!devKey) { setStatus({ type: "err", msg: "Employee ID is required (alphanumeric)." }); return; }
+    if (!isValidEmpId(empId)) return feedback("err", "Use letters and digits, with optional spaces or hyphens, for the Employee ID.");
     const entry = pool.find((e) => e.date === selDate);
-    if (!entry) { setStatus({ type: "err", msg: "Pick a declared restricted holiday." }); return; }
+    if (!entry) return feedback("err", "Pick a declared restricted holiday.");
     const year = entry.date.slice(0, 4);
     // One per developer per calendar year — pre-check so a duplicate is blocked
     // consistently (the server also enforces this with a 409).
     const existing = rhUsage(devKey, year);
-    if (rhConflicts(existing, entry.date)) {
-      setStatus({ type: "err", msg: `${canonId} already has a ${year} restricted holiday (${existing.name || formatDate(existing.date)}). Edit or remove the existing row.` });
-      return;
+    if (existing) {
+      return feedback("err", `${canonId} already has a ${year} restricted holiday (${existing.name || formatDate(existing.date)}). Edit or remove the existing row.`);
     }
+    setStatus(null);
     setBusy(true);
     try {
       await claimRh(devKey, year, { date: entry.date, name: entry.label, empId: canonId }, undefined, selected);
       setManualId(""); setSelDate("");
-      setStatus({ type: "ok", msg: `Recorded ${entry.label} for ${canonId}.` });
+      feedback("ok", `Recorded ${entry.label} for ${canonId}.`);
     } catch (e) {
-      setStatus({ type: "err", msg: e.message });
+      feedback("err", e.message);
     } finally { setBusy(false); }
   };
 
   const change = async (row, newDate) => {
-    if (!newDate || newDate === row.date) return;
+    if (blocked || !newDate || newDate === row.date) return;
     const entry = pool.find((e) => e.date === newDate);
-    if (!entry) return;
+    if (!entry) return feedback("err", "Choose a holiday from the current calendar.");
     const newYear = entry.date.slice(0, 4);
     if (newYear !== row.year) {
       const clash = rhUsage(row.devKey, newYear);
-      if (rhConflicts(clash, entry.date)) {
-        setStatus({ type: "err", msg: `${row.empId} already has a ${newYear} restricted holiday (${clash.name || formatDate(clash.date)}). Remove it first.` });
-        return;
+      if (clash) {
+        return feedback("err", `${row.empId} already has a ${newYear} restricted holiday (${clash.name || formatDate(clash.date)}). Remove it first.`);
       }
     }
+    setStatus(null);
     setBusy(true);
     try {
       await claimRh(row.devKey, newYear, { date: entry.date, name: entry.label, empId: row.empId },
         { devKey: row.devKey, year: row.year, date: row.date }, row.developer);
-      setStatus({ type: "ok", msg: `Updated ${row.empId}.` });
+      feedback("ok", `Updated the ${newYear} holiday for ${row.empId}.`);
     } catch (e) {
-      setStatus({ type: "err", msg: `Could not update ${row.empId}: ${e.message}` });
+      feedback("err", `Could not update ${row.empId}. ${e.message}`);
     } finally { setBusy(false); }
   };
 
   const remove = async (row) => {
+    if (blocked) return;
+    setStatus(null);
     setBusy(true);
-    try { await releaseRh(row.devKey, row.year, row.date); setStatus({ type: "ok", msg: `Cleared ${row.empId} (${row.year}).` }); }
-    catch (e) { setStatus({ type: "err", msg: e.message }); }
+    try { await releaseRh(row.devKey, row.year, row.date); feedback("ok", `Cleared ${row.empId} (${row.year}).`); }
+    catch (e) { feedback("err", e.message); }
     finally { setBusy(false); }
   };
 
@@ -110,7 +121,7 @@ export function DevUsagePanel({ directory }) {
       <div className="dev-usage__add">
         {directory ? <DeveloperPicker {...directory} selected={selected} disabled={blocked} onHistory={null} onManage={null}
           onSelect={d => { setSelDate(""); setStatus(null); setUsageId(d.id); }} />
-          : <input className="input" placeholder="Employee ID (e.g. ABS100)" value={manualId}
+          : <input className="input" placeholder="Employee ID (e.g. ABS100)" value={manualId} disabled={blocked}
             onChange={(e) => setManualId(e.target.value)} aria-label="Employee ID" />}
         <select className="input" value={selDate} onChange={(e) => setSelDate(e.target.value)}
           disabled={blocked || !pool.length} aria-label="Restricted holiday">
@@ -121,6 +132,7 @@ export function DevUsagePanel({ directory }) {
           disabled={blocked || !empId.trim() || !selDate || (directory && (!selected?.active || selected.pending))}>Add</button>
       </div>
 
+      {busy && <div role="status">Saving holiday usage…</div>}
       {status && (
         <div className={status.type === "err" ? "settings-panel__error" : "settings-panel__desc"} role="status">
           {status.msg}

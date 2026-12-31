@@ -1,6 +1,7 @@
 import { sprintLabel } from "../utils.js";
-import { useState } from "react";
-import { useConfig } from "../configStore.jsx";
+import { useEffect, useState } from "react";
+import { validReportId } from "../reportSignatures.js";
+import { useConfig, verifyReport } from "../configStore.jsx";
 
 function Icon({ path }) {
   return (
@@ -34,9 +35,29 @@ export function ReportScope({ provisional, onChange, disabled, completed, single
   );
 }
 
-function VerifyPdf() {
-  const { configApiEnabled, reportSignature } = useConfig();
+function VerifyPdf({ hash }) {
+  const { configApiEnabled } = useConfig();
   const [status, setStatus] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const reportId = hash.startsWith("#verify/") && validReportId(hash.slice(8)) ? hash.slice(8) : undefined;
+
+  const invalidLink = Boolean(hash && hash !== "#verify" && !reportId);
+  useEffect(() => {
+    if (!reportId) {
+      if (invalidLink) setStatus({ message: "Invalid verification link. Scan the original code again or choose Verify another PDF to start a separate check." });
+      return;
+    }
+    let active = true;
+    setStatus({ pending: true, message: "Checking report ID…" });
+    verifyReport(null, reportId).then(match => {
+      if (active) setStatus({ match, message: match
+        ? "Admin issuance verified. Match this ID to the printed report. This does not confirm current approval or changes to a copy."
+        : "Report ID not registered. Check the code or ask the issuer for the original." });
+    }).catch(error => {
+      if (active) setStatus({ retry: true, message: "ID check incomplete. " + error.message });
+    });
+    return () => { active = false; };
+  }, [reportId, invalidLink, attempt]);
 
   const check = async event => {
     const file = event.target.files?.[0];
@@ -44,38 +65,41 @@ function VerifyPdf() {
     event.target.value = "";
     setStatus({ pending: true, message: "Checking PDF…" });
     try {
-      const match = await reportSignature(file, "verify");
-      const source = configApiEnabled ? "the shared registry" : "this browser profile";
+      const match = await verifyReport(file, reportId);
+      const source = reportId ? "the scanned report" : configApiEnabled ? "the shared registry" : "this browser profile";
       setStatus({
         match,
         message: match
-          ? `Admin signature verified for ${file.name} in ${source}. The file is unchanged.`
-          : `No valid Admin signature for ${file.name} in ${source}. It may be unsigned, changed or from another calculator.`,
+          ? `Admin signature verified for ${file.name}. The file matches ${source}.`
+          : `No valid Admin signature for ${file.name} matching ${source}. It may be unsigned, changed or a different report.`,
       });
     } catch (error) {
-      setStatus({ message: `Could not verify ${file.name}. ${error.message}` });
+      const reason = error instanceof DOMException ? "Could not read the file. Choose the original PDF again." : error.message;
+      setStatus({ message: `Could not verify ${file.name}. ${reason}` });
     }
   };
 
   return (
-    <div id="verify" className="pdf-verifier">
+    <div id="verify" className="pdf-verifier" tabIndex={-1}>
       <h2><Icon path="M12 2 3.5 5v6c0 5 3.5 9 8.5 11 5-2 8.5-6 8.5-11V5z M8.5 12l2.5 2.5 5-5" />Verify PDF</h2>
-      <p>Check whether an Admin-signed report has changed.</p>
+      {reportId ? <code>Report ID {reportId}</code> : <p>Check whether an Admin-signed report has changed.</p>}
+      {status && <p role="status" className={status.pending ? "" : status.match ? "positive" : "warning"}>{status.message}</p>}
+      {status?.retry && <button className="btn" onClick={() => setAttempt(n => n + 1)}>Retry ID check</button>}
       <label className="btn report-file">
         <Icon path="M3 17V5a1 1 0 0 1 1-1h6l2 3h7a1 1 0 0 1 1 1v2M3 19l3-9h16l-3 9H3Z" />
-        {status?.pending ? "Checking…" : "Choose PDF"}
+        {status?.pending ? "Checking…" : reportId ? "Compare this PDF" : "Choose PDF"}
         <input id="verify-file" type="file" accept=".pdf,application/pdf"
-          disabled={status?.pending} onChange={check} aria-describedby="verify-info" />
+          disabled={invalidLink || status?.pending} onChange={check} aria-describedby="verify-info" />
       </label>
       <small id="verify-info">{configApiEnabled
-        ? "Verification sends only the fingerprint. Your selected file stays on this device."
+        ? "Only the fingerprint and any scanned ID are sent. Your file stays on this device."
         : "Local signatures can only be checked in this browser profile."}</small>
-      {status && <p role="status" className={status.pending ? "" : status.match ? "positive" : "warning"}>{status.message}</p>}
+      {hash && hash !== "#verify" && <a href="#verify">Verify another PDF</a>}
     </div>
   );
 }
 
-export function ReportTools({ provisional, onChange, completed, single, onSingle, total, locked, eligible, exporting,
+export function ReportTools({ verifyHash, provisional, onChange, completed, single, onSingle, total, locked, eligible, exporting,
   blocked, onExport, employee, feedback, onFeedback, warnings }) {
   const { configApiEnabled, unlocked } = useConfig();
   return (
@@ -93,10 +117,12 @@ export function ReportTools({ provisional, onChange, completed, single, onSingle
           </button>
         </div>
         <small>{configApiEnabled
-          ? "Choose General user for an unsigned copy or Admin to sign and save the report to private history."
+          ? unlocked && !provisional && locked < total
+            ? "To continue later, export as Admin. Open sprints are saved as a draft. Choose Resume in Report archive."
+            : "Choose General user for an unsigned copy or Admin to sign and save the report to private history."
           : "Choose General user for an unsigned copy or Admin to sign in this browser."}</small>
       </div>
-      <VerifyPdf key={unlocked} />
+      <VerifyPdf key={String(unlocked) + verifyHash} hash={verifyHash} />
       <div className="report-notes">
         {warnings.length > 0 && <ul>{warnings.map(w => <li key={w}>{w}</li>)}</ul>}
         {unlocked && <details>

@@ -1,11 +1,14 @@
 import { useState, useRef } from "react";
 import { useConfig } from "../configStore.jsx";
+import { configProblem } from "../configValidation.js";
+import { useNotify } from "../notify.jsx";
 import { downloadBlob } from "../utils.js";
 import {
   exportCompanyHolidays, importCompanyHolidays,
   exportRestrictedPool, importRestrictedPool,
   exportDeveloperUsage, importDeveloperUsage,
   sampleCompanyHolidays, sampleRestrictedHolidays, sampleDeveloperUsage,
+  readImportText,
 } from "../bulkIO.js";
 
 function download(obj, filename) {
@@ -13,23 +16,43 @@ function download(obj, filename) {
   downloadBlob(blob, filename);
 }
 
-// One import/export row for a dataset. `onImport` may be async (server writes).
-function IoRow({ title, desc, count, unlocked, onExport, onSample, onImport, setStatus }) {
+function usageCount(ledger) {
+  return Object.values(ledger).reduce((n, years) => n + Object.keys(years).length, 0);
+}
+
+function IoRow({ title, desc, count, unlocked, onExport, onSample, onImport, busy, setBusy, setError }) {
+  const notify = useNotify();
+  const { sessionActive } = useConfig();
   const fileRef = useRef(null);
-  const handleFile = (e) => {
+  function fail(message) {
+    setError(title + " — " + message);
+    notify.error(title + " — " + message);
+  }
+  function startDownload(action) {
+    setError("");
+    try {
+      action();
+      notify.success(title + (action === onSample ? " sample download started." : " download started."));
+    } catch (err) { fail(err.message); }
+  }
+  function confirmReplace(next) {
+    return window.confirm(`Replace ${title} for all years?\n\nCurrent records: ${count}\nIncoming records: ${next}\n\n` +
+      (next ? "Records missing from this file will be removed." : "This will clear the entire list."));
+  }
+  const handleFile = async (e) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async (evt) => {
-      try {
-        await onImport(JSON.parse(evt.target.result));
-        setStatus({ type: "ok", msg: `${title}: imported.` });
-      } catch (err) {
-        setStatus({ type: "err", msg: `${title}: ${err.message}` });
-      }
-    };
-    reader.readAsText(file);
+    if (!file || busy) return;
     e.target.value = "";
+    setError("");
+    setBusy(title);
+    try {
+      const text = await readImportText(file);
+      if (!fileRef.current) return;
+      const json = JSON.parse(text);
+      await onImport(json, confirmReplace);
+    } catch (err) {
+      if (sessionActive()) fail(err instanceof SyntaxError ? "Invalid JSON. Check the file against the sample." : err.message);
+    } finally { setBusy(""); }
   };
   return (
     <div className="bulk-io__row">
@@ -38,12 +61,14 @@ function IoRow({ title, desc, count, unlocked, onExport, onSample, onImport, set
         <div className="bulk-io__row-desc">{desc}</div>
       </div>
       <div className="bulk-io__row-actions">
-        <button className="btn btn--sm btn--ghost" onClick={onSample}>Sample</button>
-        <button className="btn btn--sm" onClick={onExport}>Download</button>
+        <button className="btn btn--sm btn--ghost" disabled={!!busy} onClick={() => startDownload(onSample)}>Sample</button>
+        <button className="btn btn--sm" disabled={!!busy} onClick={() => startDownload(onExport)}>Download</button>
         {unlocked && (
           <>
-            <button className="btn btn--sm btn--primary" onClick={() => fileRef.current?.click()}>Upload</button>
-            <input ref={fileRef} type="file" accept="application/json" style={{ display: "none" }} onChange={handleFile} />
+            <button className="btn btn--sm btn--primary" disabled={!!busy} onClick={() => fileRef.current?.click()}>
+              {busy === title ? "Importing…" : "Upload"}
+            </button>
+            <input ref={fileRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={handleFile} />
           </>
         )}
       </div>
@@ -53,13 +78,14 @@ function IoRow({ title, desc, count, unlocked, onExport, onSample, onImport, set
 
 // Calendar downloads are public. Usage exports and all replacements require Admin access.
 export function BulkIOPanel() {
-  const { config, updateKey, unlocked, rhLedger, replaceRhLedger } = useConfig();
+  const { config, updateKey, unlocked, rhLedger, replaceRhLedger, sessionActive, configIssue, retryConfig } = useConfig();
+  const notify = useNotify();
   const holidays = config.holidays || [];
   const holidayNames = config.holidayNames || {};
   const pool = config.restrictedHolidayPool || [];
-  const [status, setStatus] = useState(null);
-
-  const usageCount = Object.keys(rhLedger || {}).reduce((n, k) => n + Object.keys(rhLedger[k] || {}).length, 0);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const rowProps = { unlocked, busy, setBusy, setError };
 
   return (
     <section className="card bulk-io" aria-label="Bulk import and export">
@@ -70,42 +96,53 @@ export function BulkIOPanel() {
         </div>
       </div>
       <p className="bulk-io__note">
-        Each file is a list of <code>{"{ date, day, name }"}</code>. Uploading <strong>replaces</strong> the whole
-        dataset; <code>day</code> is derived from the date.{!unlocked && " Unlock in Evaluation parameters to upload."}
+        Download a backup before uploading. Each JSON file <strong>replaces the selected list for all years</strong>.
+        Use a sample for the accepted format. The maximum file size is 8 MiB.
       </p>
+      {configIssue && <div className="settings-panel__error" role="status">{configIssue} <a href="#admin/scoring">Review settings</a></div>}
+      {retryConfig && <button className="btn btn--sm" onClick={retryConfig}>Retry save</button>}
 
       <div className="bulk-io__rows">
         <IoRow
-          title="Company Holidays" count={holidays.length} unlocked={unlocked} setStatus={setStatus}
+          title="Company Holidays" count={holidays.length} {...rowProps}
           desc="Dates excluded from productive days for everyone (name optional)."
           onSample={() => download(sampleCompanyHolidays(), "company-holidays-sample.json")}
           onExport={() => download(exportCompanyHolidays(holidays, holidayNames), "company-holidays.json")}
-          onImport={(json) => {
+          onImport={(json, replace) => {
             const { holidays: h, holidayNames: n } = importCompanyHolidays(json);
+            const issue = configProblem({ ...config, holidays: h });
+            if (issue) throw new Error(issue);
+            if (!replace(h.length)) return;
             updateKey("holidays", h); updateKey("holidayNames", n);
           }}
         />
         <IoRow
-          title="Restricted Holidays" count={pool.length} unlocked={unlocked} setStatus={setStatus}
+          title="Restricted Holidays" count={pool.length} {...rowProps}
           desc="Named optional holidays each developer may avail one of per year (same day open to all)."
           onSample={() => download(sampleRestrictedHolidays(), "restricted-holidays-sample.json")}
           onExport={() => download(exportRestrictedPool(pool), "restricted-holidays.json")}
-          onImport={(json) => updateKey("restrictedHolidayPool", importRestrictedPool(json))}
+          onImport={(json, replace) => {
+            const next = importRestrictedPool(json);
+            const issue = configProblem({ ...config, restrictedHolidayPool: next });
+            if (issue) throw new Error(issue);
+            if (replace(next.length)) updateKey("restrictedHolidayPool", next);
+          }}
         />
         <IoRow
-          title="Developer Usage" count={usageCount} unlocked={unlocked} setStatus={setStatus}
+          title="Developer Usage" count={usageCount(rhLedger)} {...rowProps}
           desc="One restricted holiday per developer per year. Keep exports private. They can include employee IDs, legacy names, sprints and quarters."
           onSample={() => download(sampleDeveloperUsage(), "developer-usage-sample.json")}
           onExport={() => download(exportDeveloperUsage(rhLedger || {}), "developer-usage.json")}
-          onImport={(json) => replaceRhLedger(importDeveloperUsage(json))}
+          onImport={async (json, replace) => {
+            const next = importDeveloperUsage(json);
+            if (!replace(usageCount(next))) return;
+            await replaceRhLedger(next);
+            if (sessionActive()) notify.success("Developer usage saved.");
+          }}
         />
       </div>
 
-      {status && (
-        <div className={status.type === "err" ? "settings-panel__error" : "settings-panel__desc"} role="status">
-          {status.msg}
-        </div>
-      )}
+      {error && <div className="settings-panel__error" role="alert">{error}</div>}
     </section>
   );
 }

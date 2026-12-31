@@ -19,6 +19,7 @@ import {
   exportCompanyHolidays, importCompanyHolidays,
   exportRestrictedPool, importRestrictedPool,
   exportDeveloperUsage, importDeveloperUsage,
+  readImportText,
 } from "../src/bulkIO.js";
 
 /* ---------------- isWeekend ---------------- */
@@ -196,6 +197,21 @@ test("a restricted holiday on a shared-boundary day would exclude nothing (why i
 
 /* ---------------- bulk JSON import / export ---------------- */
 
+test("JSON file reads reject unreadable, empty and oversized files before an import", async () => {
+  assert.equal(await readImportText(new Blob(["[]"])), "[]");
+  await assert.rejects(readImportText(new Blob([" \n"])), /empty/);
+  await assert.rejects(readImportText({ size: 8 * 1024 * 1024 + 1 }), /8 MiB/);
+  await assert.rejects(readImportText({ size: 4, text: async () => { throw new Error("denied"); } }), /Could not read/);
+});
+
+test("bulk imports reject unknown file versions, invalid labels and inconsistent usage", () => {
+  assert.throws(() => importCompanyHolidays({ version: 2, holidays: [] }), /version/);
+  assert.throws(() => importCompanyHolidays([{ date: "2027-01-01", name: 4 }]), /Row 1/);
+  const row = { date: "2027-01-01", employeeId: "TEST1" };
+  assert.throws(() => importDeveloperUsage([{ ...row, year: "2026" }]), /year must match/);
+  assert.throws(() => importDeveloperUsage([{ ...row, notes: "private" }]), /Unknown field/);
+});
+
 test("company holidays round-trip: export carries day+name, import restores dates+names", () => {
   const out = exportCompanyHolidays(["2026-03-10"], { "2026-03-10": "Company Day" });
   assert.equal(out.type, "companyHolidays");
@@ -272,6 +288,18 @@ test("releasing an already empty slot is safe but cannot erase a replacement", (
   recordRh("absent", "2026", { date: "2026-06-02" });
   assert.throws(() => clearRh("absent", "2026", "2026-06-01"));
   assert.equal(rhUsage("absent", "2026").date, "2026-06-02");
+});
+
+test("damaged or inaccessible local usage must never be overwritten as empty", t => {
+  const key = "rhLedger.v1";
+  t.after(() => localStorage.clear());
+  for (const raw of ["not json", "[]", "null", '{"test":{"2026":{"date":"2025-01-01"}}}']) {
+    localStorage.setItem(key, raw);
+    assert.throws(() => recordRh("new", "2026", { date: "2026-02-01" }), /damaged/);
+    assert.equal(localStorage.getItem(key), raw);
+  }
+  t.mock.method(localStorage, "getItem", () => { throw new Error("blocked"); });
+  assert.throws(() => clearRh("test", "2026"), /Allow browser storage/);
 });
 
 test("a failed local write must not report a successful release", t => {

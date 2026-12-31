@@ -101,6 +101,24 @@ export function validateConfig(raw) {
   return true;
 }
 
+export function configProblem(config) {
+  const weights = Object.values(config.weights);
+  if (weights.some(w => !Number.isFinite(w) || w < 0) || Math.abs(weights.reduce((a, b) => a + b, 0) - 1) > 1e-9) {
+    return "Use non-negative scoring weights that total 100%.";
+  }
+  const grades = config.codeQualityOptions.map(g => g.label.trim().toLowerCase());
+  if (grades.includes("") || new Set(grades).size !== grades.length) return "Give each code quality grade a unique name.";
+  for (const key of BAND_KEYS) {
+    if (config[key].some(b => !b.label.trim() || !(b.min < b.max))) {
+      return "Name each scoring band and set its minimum below its maximum.";
+    }
+  }
+  const holidays = new Set(config.holidays);
+  const conflict = config.restrictedHolidayPool.find(h => holidays.has(h.date));
+  if (conflict) return conflict.date + " cannot be both a company and a restricted holiday.";
+  return "";
+}
+
 // Normalize once at each entry point (local storage, remote config and JSON imports).
 export function reviveConfig(raw) {
   validateConfig(raw);

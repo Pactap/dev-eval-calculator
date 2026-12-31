@@ -14,6 +14,8 @@ export default defineConfig(({ command }) => ({
   }],
   server: {
     port: 3000,
+    // Windows can lock concurrent test downloads while the dev server watches them.
+    watch: { ignored: ['**/.e2e/**'] },
     open: true,
   },
 }));

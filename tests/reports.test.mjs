@@ -3,7 +3,34 @@ import assert from "node:assert/strict";
 import { sprintCompanyHolidays } from "../src/availability.js";
 import { completedSprints } from "../src/scoring.js";
 import { reportFileName } from "../src/pdfReport.js";
-import { fingerprint, signFingerprint, verifyFingerprint } from "../src/reportSignatures.js";
+import { localReport, validatePdf, newReportId, validReportId, fingerprint, signFingerprint, verifyFingerprint } from "../src/reportSignatures.js";
+
+test("sign-out during local signing prevents a receipt from being persisted", async () => {
+  let active = true;
+  const pending = localReport("0".repeat(64), () => active);
+  active = false;
+  assert.equal(await pending, false);
+});
+
+test("unsigned print IDs are available without a secure-context digest", async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  t.after(() => Object.defineProperty(globalThis, "crypto", original));
+  Object.defineProperty(globalThis, "crypto", { configurable: true, value: { getRandomValues: crypto.getRandomValues.bind(crypto) } });
+  assert.ok(validReportId(await newReportId()));
+  await assert.rejects(fingerprint(new Blob(["test"])), /HTTPS/);
+});
+
+test("unique PDF IDs and file checks reject incomplete, empty and oversized selections", async () => {
+  const id = await newReportId();
+  assert.ok(validReportId(id));
+  assert.notEqual(await newReportId(), id);
+  await validatePdf(new Blob(["%PDF-1.4\nbody\n%%EOF\n"]));
+  await assert.rejects(validatePdf(new Blob([])), /empty/);
+  await assert.rejects(validatePdf({ size: 21 * 1024 * 1024 }), /20 MiB/);
+  for (const contents of ["%PDF-1.4", "text %%EOF"]) {
+    await assert.rejects(validatePdf(new Blob([contents])), /complete PDF/);
+  }
+});
 
 test("provisional reports select only fully elapsed, locked, in-period sprints with productive days", () => {
   const row = { locked: true, startDate: "2027-01-01", endDate: "2027-01-15", lockedResult: { wdTotal: 10, bp: 12 } };

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useConfig } from "../configStore.jsx";
+import { useNotify } from "../notify.jsx";
 import { canonicalEmpId, isValidEmpId, normalizeEmpId } from "../restrictedHolidays.js";
 import { formatDate, istDate } from "../utils.js";
 import "./DeveloperDirectory.css";
@@ -96,7 +97,8 @@ const fields = {
 };
 
 function DeveloperForm({ action, developer, developers, onSave, onClose, disabled }) {
-  const { rhLedger } = useConfig();
+  const { rhLedger, sessionActive } = useConfig();
+  const notify = useNotify();
   const [profile, setProfile] = useState(() => ({
     ...Object.fromEntries(Object.keys(fields).map(key => [key, developer?.[key] || ""])),
     mononym: !!developer?.mononym,
@@ -114,25 +116,34 @@ function DeveloperForm({ action, developer, developers, onSave, onClose, disable
 
   async function save(event) {
     event.preventDefault();
-    if (!id) return setError("Use letters A–Z and digits for the employee ID, with optional spaces or hyphens.");
+    if (saving || disabled) return;
     const data = new FormData(event.currentTarget);
-    setSaving(true);
-    setError("");
     try {
+      if (!id) throw new Error("Use letters A–Z and digits for the employee ID, with optional spaces or hyphens.");
+      if (editing && Object.keys(fields).some(key => !(key === "lastName" && profile.mononym) && !profile[key].trim())) {
+        throw new Error("Complete the profile. Required fields cannot contain only spaces.");
+      }
+      if (data.has("reason") && !data.get("reason").trim()) throw new Error("Explain the change before saving.");
+      setSaving(true);
+      setError("");
       const result = await onSave({
         action, id: developer?.id, revision: developer?.revision, profile: editing ? profile : undefined,
         effectiveDate: data.get("effectiveDate") || profile.doj, reason: data.get("reason") || "",
         reviewed: data.has("reviewed"), reviewedUsage: usage.length ? rhLedger[ledgerKey] : undefined,
         endEmployment: data.has("endEmployment"),
       });
+      if (!sessionActive()) return;
+      notify.success({ create: "Developer added.", edit: "Profile updated.", deactivate: "Developer deactivated.", reactivate: "Developer reactivated." }[action]);
       onClose(result.developer);
     } catch (e) {
+      if (!sessionActive()) return;
+      notify.error("Profile not confirmed. Review the details in Developers.");
       setError(e.message);
     } finally { setSaving(false); }
   }
 
   return (
-    <form autoComplete="off" onSubmit={save}>
+    <form autoComplete="off" onSubmit={save} onChange={() => setError("")} aria-busy={saving}>
       <fieldset disabled={saving || disabled}>
         <legend>{creating ? "Add developer" : `${action[0].toUpperCase() + action.slice(1)} · ${label(developer)}`}</legend>
         <div className="directory__fields">
@@ -172,8 +183,8 @@ function DeveloperForm({ action, developer, developers, onSave, onClose, disable
         </div>}
         {error && <div role="alert" className="settings-panel__error">{error}</div>}
         <div className="directory__actions">
-          <button className="btn btn--primary">{saving ? "Saving…" : editing ? "Save developer" : "Confirm " + action}</button>
           <button className="btn" type="button" onClick={() => onClose()}>Cancel</button>
+          <button className="btn btn--primary">{saving ? "Saving…" : editing ? "Save developer" : "Confirm " + action}</button>
         </div>
       </fieldset>
     </form>

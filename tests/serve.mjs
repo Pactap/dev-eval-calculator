@@ -3,11 +3,12 @@ import { createServer } from "vite";
 import worker, { SharedState } from "../worker/worker.js";
 
 const stores = new Map();
+const preview = process.argv[3] === "--preview";
 
 const server = await createServer({
   envFile: false,
-  cacheDir: ".e2e/vite",
-  define: { "import.meta.env.VITE_CONFIG_API": "window.testApi" },
+  cacheDir: preview ? "node_modules/.vite-preview" : ".e2e/vite",
+  define: { "import.meta.env.VITE_CONFIG_API": preview ? JSON.stringify("/api/preview") : "window.testApi" },
   server: { host: "127.0.0.1", port: Number(process.argv[2]), strictPort: true, open: false, watch: { ignored: ["**/.e2e/**"] }, hmr: false },
   plugins: [{
     name: "isolated-worker",

@@ -1,3 +1,5 @@
+import pactap from "../pactap.svg";
+import mark from "../pactap-mark.svg";
 import { useEffect, useRef, useState } from "react";
 import { useConfig } from "../configStore.jsx";
 import { createLocalPasskey, hasLocalPasskey } from "../localPasskey.js";
@@ -20,6 +22,8 @@ export function AdminUnlock() {
       fields.confirmation.select();
       return;
     }
+    fields.passkey.value = "";
+    if (creating) fields.confirmation.value = "";
     setError("");
     setPending(true);
     request.current = new AbortController();
@@ -43,7 +47,7 @@ export function AdminUnlock() {
     <main className="admin-login">
       <div className="admin-login__panel">
         <div className="admin-login__intro">
-          <div className="admin-wordmark"><span className="brand__mark">DE</span>Performance Evaluation Centre</div>
+          <div className="admin-wordmark"><picture className="pactap-logo"><source media="(max-width: 1279px)" srcSet={mark} /><img src={pactap} alt="Pactap" /></picture>Performance Evaluation Centre</div>
           <div>
             <p className="eyebrow">{configApiEnabled ? "Shared workspace" : "Local workspace"}</p>
             <h2>{configApiEnabled ? "Developer evaluations" : "Calculator settings"}</h2>

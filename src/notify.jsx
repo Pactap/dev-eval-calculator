@@ -47,7 +47,7 @@ export function NotificationProvider({ children }) {
     const id = ++_seq;
     const duration = opts.duration ?? DURATIONS[type] ?? 4000;
     // Newest on top; cap the stack so a burst can't cover the screen.
-    setItems(list => [{ id, type, message: String(message) }, ...list].slice(0, MAX_STACK));
+    setItems(list => [{ id, type, message: String(message) }, ...list.filter(n => n.type !== type || n.message !== String(message))].slice(0, MAX_STACK));
     if (duration > 0) timers.current[id] = setTimeout(() => dismiss(id), duration);
     return id;
   }, [dismiss]);

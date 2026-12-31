@@ -1,10 +1,11 @@
 import { test } from "@e2e-dev/web";
 import { expect, secrets } from "e2e";
 import { readFileSync } from "node:fs";
+import { pdfText } from "./pdfText";
 
 async function unlock({ app, screen, browser }) {
   await browser.addInitScript(() => {
-    if (location.protocol === "http:") window.testApi = "/api/" + crypto.randomUUID();
+    if (location.protocol === "http:") window.testApi = sessionStorage.testApi ||= "/api/" + crypto.randomUUID();
   });
   await app.open("/");
   await screen.getByRole("link", "Admin sign in").tap();
@@ -13,11 +14,11 @@ async function unlock({ app, screen, browser }) {
   await expect(screen.getByRole("button", "Sign out")).toBeVisible();
 }
 
-async function add(screen, browser, id) {
+async function add(screen, browser, id, joined = "2022-01-01") {
   await screen.getByRole("button", "Add developer").tap();
   for (const [label, value] of Object.entries({
     "First name": "Asha", "Last name": "Rao", "Employee ID": id, "Email ID": id + "@example.test",
-    "Designation": "Developer", "Date of joining": "2022-01-01",
+    "Designation": "Developer", "Date of joining": joined,
   })) await screen.getByLabel(label).first().fill(value);
   if (id === "ABS002") await screen.getByLabel("I reviewed these records").tap();
   await screen.getByRole("button", "Save developer").tap();
@@ -51,10 +52,14 @@ test("shared directory keeps matching names distinct and clears private data on 
   await screen.getByRole("button", "Lock").first().tap();
   await screen.getByLabel("Completed").first().fill("30");
   await browser.locator("article button").first().tap();
+  await screen.getByRole("button", "Reports", { exact: true }).tap();
+  await browser.locator("#verify-file").setInputFiles(["samples/company-holidays-sample.json"]);
+  await expect(browser.locator(".pdf-verifier [role=status]")).toContainText("company-holidays-sample.json");
   await picker.fill("ABS001");
   await screen.getByRole("option", /ABS001/).tap();
   await screen.getByRole("button", "Keep period setup").tap();
   expect(await picker.inputValue()).toContain("ABS001");
+  await expect(browser.locator(".pdf-verifier [role=status]")).toHaveCount(0);
   await expect(screen.getByLabel("Evaluation Start Date *")).toBeEnabled();
   await expect(screen.getByLabel("Evaluation Start Date *")).toHaveValue("2025-01-06");
   await expect(screen.getByLabel("Evaluation End Date *")).toHaveValue("2025-01-10");
@@ -73,7 +78,7 @@ test("shared directory keeps matching names distinct and clears private data on 
 
 test("a sprint original survives retries and can supply one official period", async ({ app, screen, browser }) => {
   await unlock({ app, screen, browser });
-  await add(screen, browser, "ABS003");
+  await add(screen, browser, "ABS003", "2025-01-08");
   await screen.getByRole("link", "Back to calculator").tap();
   await screen.getByRole("combobox", "Select developer").fill("ABS003");
   await screen.getByRole("option", /ABS003/).tap();
@@ -89,15 +94,17 @@ test("a sprint original survives retries and can supply one official period", as
   const review = async () => {
     await screen.getByRole("button", "Export PDF").tap();
     await screen.getByRole("button", "Admin", { exact: true }).tap();
-    await expect(browser.locator(".export-dialog__history")).toHaveCount(0);
-    await screen.getByLabel("Admin passkey").fill(secrets.get("passkey"));
-    await screen.getByRole("button", "Continue").tap();
+    await expect(screen.getByLabel("Admin passkey")).toHaveCount(0);
   };
   const save = screen.getByRole("button", "Save and download");
   const issue = () => browser.waitForDownload(() => save.tap(), { timeout: 45000 });
   await screen.getByRole("button", "Export PDF").tap();
   const guest = await browser.waitForDownload(() => screen.getByRole("button", "General user").tap(), { timeout: 45000 });
   expect(guest.suggestedFilename).not.toContain("-v1-");
+  const text = pdfText(guest.absolutePath);
+  expect(text).toContain("Provisional sprint performance report");
+  expect(text).toContain("3 / 3");
+  expect(text).toContain("18 hrs");
   await review();
   await expect(browser.locator("dialog")).toContainText("No saved reports for this period");
   const first = await issue();
@@ -153,6 +160,49 @@ test("a sprint original survives retries and can supply one official period", as
   await expect(screen.getByLabel("Manager observations")).toHaveValue("");
 });
 
+test("multi-quarter draft survives reload and restores open work and manager feedback privately", async ({ app, screen, browser }) => {
+  await unlock({ app, screen, browser });
+  await add(screen, browser, "ABS026");
+  await screen.getByRole("link", "Back to calculator").tap();
+  await screen.getByRole("combobox", "Select developer").fill("ABS026");
+  await screen.getByRole("option", /ABS026/).tap();
+  await screen.getByLabel("Evaluation Start Date *").fill("2025-01-01");
+  await screen.getByLabel("Evaluation End Date *").fill("2026-06-30");
+  await expect(browser.locator("#quarterLabel")).toHaveValue("Multi-quarter");
+  await screen.getByRole("button", "Lock").first().tap();
+  await screen.getByLabel("Completed").first().fill("23");
+  await browser.locator("article button").first().tap();
+  await screen.getByLabel("Completed").last().fill("14");
+  await screen.getByRole("button", "Reports", { exact: true }).tap();
+  await browser.locator(".report-notes summary").tap();
+  await screen.getByLabel("Manager observations").fill("Check this at the next review");
+  await screen.getByRole("button", "Export PDF").tap();
+  await screen.getByRole("button", "Admin", { exact: true }).tap();
+  await expect(browser.locator("dialog")).toContainText("open");
+  await browser.waitForDownload(() => screen.getByRole("button", "Save and download").tap(), { timeout: 45000 });
+  await browser.reload();
+  await expect(browser.locator("body")).not.toContainText("ABS026");
+  await screen.getByRole("link", "Admin sign in").tap();
+  await screen.getByPlaceholder("Passkey").fill(secrets.get("passkey"));
+  await screen.getByRole("button", "Sign in", { exact: true }).tap();
+  await screen.getByRole("link", "Report archive").tap();
+  await screen.getByRole("button", "Report history").tap();
+  await expect(browser.locator(".history")).toContainText("Draft");
+  await browser.onDialog("accept");
+  await screen.getByRole("button", "Resume", { exact: true }).tap();
+  await expect(browser.locator("#quarterEnd")).toHaveValue("2026-06-30");
+  await expect(screen.getByLabel("Completed").last()).toHaveValue("14");
+  await expect(screen.getByRole("button", "Add sprint")).toBeDisabled();
+  await browser.locator(".report-notes summary").tap();
+  await expect(screen.getByLabel("Manager observations")).toHaveValue("Check this at the next review");
+  await expect(screen.getByLabel("Completed").first()).toBeDisabled();
+  await screen.getByRole("button", "Unlock", { exact: true }).first().tap();
+  await screen.getByLabel("Evaluation End Date *").fill("2026-07-01");
+  await expect(browser.locator("#reports")).toContainText("re-lock Sprint 001");
+  await screen.getByLabel("Evaluation End Date *").fill("2026-06-30");
+  await expect(browser.locator("#reports")).not.toContainText("re-lock Sprint 001");
+});
+
 test("a general workspace can authenticate at export and save under the matching ID", async ({ app, browser, screen }) => {
   await unlock({ app, browser, screen });
   await add(screen, browser, "ABS007");
@@ -168,6 +218,11 @@ test("a general workspace can authenticate at export and save under the matching
   await screen.getByRole("button", "Export PDF").tap();
   await screen.getByRole("button", "Admin", { exact: true }).tap();
   await expect(browser.locator("dialog")).not.toContainText("Asha");
+  await screen.getByLabel("Admin passkey").fill(secrets.get("local"));
+  await screen.getByRole("button", "Continue").tap();
+  await expect(browser.locator("dialog [role=alert]")).toBeVisible();
+  await expect(screen.getByRole("button", "Save and download")).toHaveCount(0);
+  await expect(browser.locator(".export-dialog__history")).toHaveCount(0);
   await screen.getByLabel("Admin passkey").fill(secrets.get("passkey"));
   await screen.getByRole("button", "Continue").tap();
   await expect(screen.getByRole("button", "Save and download")).toBeDisabled();

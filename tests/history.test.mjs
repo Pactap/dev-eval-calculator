@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_CONFIG, createSprint } from "../src/constants.js";
 import { makeSnapshot } from "../src/lifecycle.js";
-import { historyPeriods, comparePeriods, approvedSprints } from "../src/history.js";
+import { historyPeriods, comparePeriods, approvedSprints, validateHistory } from "../src/history.js";
 
 function report(month, changes = {}) {
   const quarterStart = `2026-0${month}-01`, quarterEnd = `2026-0${month}-28`;
@@ -14,6 +14,24 @@ function report(month, changes = {}) {
   return { id: String(month), snapshot, version: 1 };
 }
 const confirm = r => ({ snapshot: r.snapshot, reportIds: [r.id] });
+
+test("archive responses must belong to this developer and include complete snapshots and decisions", () => {
+  const saved = { ...report(2), createdAt: "2026-03-01T00:00:00Z", workIds: ["1"], planVersion: 1,
+    filename: "report.pdf", sha256: "a".repeat(64) };
+  const period = { revision: 1, reports: [saved] };
+  const history = { ...period, approved: [], official: [confirm(saved)], decisions: [] };
+  assert.equal(validateHistory(period, "one", true), period);
+  assert.equal(validateHistory(history, "one"), history);
+  assert.throws(() => validateHistory(history, "another"), /incomplete/);
+  for (const data of [period, null, { ...history, reports: [saved, saved] },
+    { ...history, approved: ["missing"] }, { ...history, decisions: [null] },
+    { ...history, official: [{ ...confirm(saved), reportIds: ["missing"] }] },
+    { ...history, reports: [{ ...saved, createdAt: "invalid" }] }]) {
+    assert.throws(() => validateHistory(data, "one"), /incomplete/);
+  }
+  saved.snapshot.sprintResults.length = 0;
+  assert.throws(() => validateHistory(period, "one", true), /incomplete/);
+});
 
 test("separate approved sprint results include only current selections in the requested periods", () => {
   const a = report(1), b = report(2), c = report(3);

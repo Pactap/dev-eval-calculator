@@ -25,6 +25,7 @@ function setup(legacyScoring = null) {
   const records = new Map([["developers", [developer, { ...developer, id: "other" }]]]);
   const env = {
     ADMIN_PASSKEY: "only-for-local-archive-tests-00000",
+    ALLOWED_ORIGINS: "https://example.test",
     AUTH_LIMITER: { limit: () => ({ success: true }) }, CONFIG: { get: key => key === "scoring" ? legacyScoring : null },
   };
   env.SHARED_STATE = fakeNamespace(SharedState, env, records);
@@ -48,6 +49,44 @@ function setup(legacyScoring = null) {
   const verify = sha256 => request("/reports/verify", { sha256 }, 200, false);
   return { call, save, decide, verify, request, records, storage: env.SHARED_STATE.get("global").ctx.storage };
 }
+
+test("QR verification is private, bound to one signed PDF and atomic with the archive", async () => {
+  const { request, save, storage, records } = setup();
+  const verify = (data, status = 200) => request("/reports/verify", data, status, false);
+  const reportId = "ABC1".repeat(8), other = "B".repeat(32);
+  const issue = (id, url = "https://example.test/#verify/" + id) => {
+    const doc = new jsPDF({ compress: true }).setFileId(id);
+    doc.textWithLink("Verify", 12, 12, { url });
+    return { reviewedRevision: 0, verificationId: id, pdf: Buffer.from(doc.output("arraybuffer")).toString("base64") };
+  };
+  for (const data of [{reportId: "abc"}, {reportId, extra: 0}, {reportId, sha256: null}]) await verify(data, 400);
+  await save(snapshot(), { ...issue(reportId), verificationId: other }, 400);
+  await save(snapshot(), { ...issue(reportId), reviewedRevision: undefined }, 409);
+  await save(snapshot(), { pdf: issue(reportId).pdf }, 400);
+  await save(snapshot(), issue(reportId, "https://other.test/#verify/" + reportId), 400);
+  await save(snapshot(), issue(reportId, "blob:https://example.test/file#verify/" + reportId), 400);
+  await save(snapshot(), issue(reportId, "https://example.test/#verify/" + other), 400);
+  const text = new jsPDF().setFileId(reportId).text("#verify/" + reportId, 10, 10);
+  await save(snapshot(), { reviewedRevision: 0, verificationId: reportId, pdf: btoa(text.output()) }, 400);
+  const legacy = await setup().save(snapshot(), { pdf: issue(other, "https://example.test/#verify").pdf });
+  assert.equal(legacy.verified, true);
+  const put = storage.put;
+  storage.put = () => { throw new Error("quota"); };
+  await save(snapshot(), issue(reportId), 503);
+  storage.put = put;
+  assert.deepEqual(await verify({ reportId }), { verified: false });
+  const original = await save(snapshot(), issue(reportId));
+  assert.equal(original.verificationId, reportId);
+  assert.deepEqual(await verify({ reportId }), { verified: true });
+  assert.deepEqual(await verify({ reportId, sha256: original.sha256 }), { verified: true });
+  assert.equal((await save(snapshot(), { ...issue(other), reviewedRevision: 1 })).duplicate, true);
+  assert.deepEqual(await verify({ reportId: other }), { verified: false });
+  await save(single(first), { ...issue(reportId), reviewedRevision: 1 }, 409);
+  const second = await save(single(first), { ...issue(other), reviewedRevision: 1 });
+  assert.deepEqual(await verify({ reportId, sha256: second.sha256 }), { verified: false });
+  records.delete("pdf:" + original.sha256);
+  await verify({ reportId }, 503);
+});
 
 test("atomic save, retry after lost response, and exact private multi-chunk downloads", async () => {
   const { call, save, verify, records, storage } = setup();
@@ -88,6 +127,8 @@ test("reject stale profiles, forged scores, invalid originals, stale settings an
   await save({ ...snapshot(), dailyRate: 99 }, {}, 400);
   await save(snapshot(), { filename: "../evil.pdf" }, 400);
   await save(snapshot(), { pdf: "QUJD" }, 400);
+  await save(snapshot(), { pdf: btoa("%PDF-1.3\n%%EOF") }, 400);
+  await save(snapshot(), { pdf: btoa(atob(pdf("broken")).replace(/startxref\n\d+/, "startxref\n0")) }, 400);
   const config = { ...DEFAULT_CONFIG, restrictedHolidayPool: [{ date: "2026-04-08" }] };
   const holiday = snapshot({ config, sprints: [{ ...first, restrictedHoliday: "2026-04-08" }, last] });
   await save(holiday, {}, 409);
@@ -109,6 +150,22 @@ test("invalid legacy scoring stays unimported and missing snapshots block incomp
   records.delete("snapshot:" + issued.id);
   await call("period", { quarterStart: first.startDate, quarterEnd: last.endDate }, 503);
   await save(snapshot(), {}, 503);
+});
+
+test("a three-year report with a shared holiday calendar fits the archive and can be confirmed", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-01T00:00:00Z") });
+  const day = n => new Date(Date.UTC(2024, 0, n + 1)).toISOString().slice(0, 10);
+  const config = { ...DEFAULT_CONFIG, holidays: Array.from({ length: 90 }, (_, i) => day(i * 12)) };
+  const { save, decide, call, records } = setup(JSON.stringify(config));
+  const person = { ...developer, doj: day(0), intervals: [{ start: day(0), end: null }] };
+  records.set("developers", [person]);
+  const sprints = Array.from({ length: 79 }, (_, i) => ({
+    ...first, number: i + 1, startDate: day(14 * i), endDate: day(Math.min(14 * i + 13, 1095)),
+  }));
+  const report = snapshot({ developer: person, quarterStart: day(0), quarterEnd: day(1095), config, sprints });
+  const issued = await save(report);
+  await decide("confirm", [issued.id], 1);
+  assert.deepEqual((await call("history")).official[0].snapshot, report);
 });
 
 test("document versions reuse evidence, competing corrections require current comparison and reason", async () => {
@@ -328,7 +385,7 @@ test("period preflight is private, exact and guards saves against stale comparis
   await call("period", { ...dates, developerRevision: 2 }, 409);
   await call("period", { ...dates, quarterEnd: "2026-02-31" }, 400);
   await save(snapshot({ quarterEnd: first.endDate, sprints: [first] }));
-  assert.deepEqual(await call("period", dates), { revision: 1, reports: [] });
+  assert.deepEqual(await call("period", dates), { revision: 1, reports: [], qrRegistration: true });
   await save(single(first), { reviewedRevision: 1 });
   const { revision, reports } = await call("period", dates);
   assert.deepEqual(reports, (await call("history")).reports.slice(1));

@@ -261,6 +261,14 @@ test("validateConfig accepts the default config", () => {
   assert.equal(validateConfig(DEFAULT_CONFIG), true);
 });
 
+test("settings edits block invalid totals, duplicate grades and calendar collisions, preserving penalties", async () => {
+  const { configProblem } = await import("../src/configValidation.js");
+  assert.equal(configProblem(DEFAULT_CONFIG), "");
+  assert.match(configProblem({ ...DEFAULT_CONFIG, weights: { ph: -1, cq: 2 } }), /100%/);
+  assert.match(configProblem({ ...DEFAULT_CONFIG, codeQualityOptions: [{ label: "Good" }, { label: " good " }] }), /unique/);
+  assert.match(configProblem({ ...DEFAULT_CONFIG, holidays: ["2027-01-01"], restrictedHolidayPool: [{date:"2027-01-01"}] }), /cannot be both/);
+});
+
 test("validateConfig rejects malformed configs with clear messages", () => {
   assert.throws(() => validateConfig(null), /JSON object/);
   assert.throws(() => validateConfig([]), /JSON object/);

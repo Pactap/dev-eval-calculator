@@ -1,3 +1,52 @@
+import { validateConfig } from "./configValidation.js";
+import { isISODate } from "./utils.js";
+
+// Check stored data before displaying private history. Never rescore old results with current rules.
+export function validateHistory(history, developerId, periodOnly = false) {
+  const check = valid => {
+    if (!valid) throw new Error("Report history is incomplete or inconsistent. Refresh before continuing.");
+  };
+  const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value));
+  const text = value => typeof value === "string";
+  const slot = value => text(value?.slotKey) && Number.isSafeInteger(value.number) &&
+    isISODate(value.startDate) && isISODate(value.endDate) && value.startDate <= value.endDate;
+  const snapshot = data => {
+    check(developerId && data?.developer?.id === developerId && ["full", "sprint", "progress"].includes(data.scope));
+    const { plan, summary, sprints, sprintResults, feedback, eligibleDates } = data;
+    check(isISODate(plan?.quarterStart) && isISODate(plan.quarterEnd) && plan.quarterStart <= plan.quarterEnd &&
+      text(plan.quarterLabel) && Array.isArray(plan.slots) && plan.slots.length && plan.slots.every(slot) &&
+      Number.isFinite(summary?.ta) && Number.isFinite(summary.tb) && Array.isArray(eligibleDates) &&
+      text(feedback?.observations) && text(feedback.goals));
+    check(Array.isArray(sprints) && sprints.length && Array.isArray(sprintResults) && sprintResults.length === sprints.length &&
+      sprints.every(s => slot(s) && text(s.nickname) && text(s.codeQuality) && Array.isArray(s.days)) &&
+      sprintResults.every(r => Number.isFinite(r?.total) && Number.isFinite(r.bp) && text(r.cqO?.label)));
+    check(plan.config?.weights && Object.values(metrics).every(([, key]) => Array.isArray(plan.config[key])));
+    try { validateConfig(plan.config); } catch { throw new Error("Invalid scoring rules in report history. Contact the administrator."); }
+  };
+  check(Number.isSafeInteger(history?.revision) && history.revision >= 0 && Array.isArray(history.reports));
+  const reports = new Map();
+  for (const r of history.reports) {
+    check(text(r?.id) && r.id && !reports.has(r.id) && timestamp(r.createdAt) &&
+      Number.isSafeInteger(r.version) && r.version > 0 && Number.isSafeInteger(r.planVersion) && r.planVersion > 0 &&
+      text(r.filename) && text(r.sha256) && /^[a-f0-9]{64}$/.test(r.sha256));
+    snapshot(r.snapshot);
+    check(Array.isArray(r.workIds) && r.workIds.length === r.snapshot.sprints.length && r.workIds.every(text));
+    reports.set(r.id, r);
+  }
+  if (!periodOnly) {
+    const linked = row => Array.isArray(row?.reportIds) && row.reportIds.length && row.reportIds.every(id => reports.has(id));
+    check(Array.isArray(history.approved) && history.approved.every(id => reports.get(id)?.snapshot.scope === "sprint"));
+    check(Array.isArray(history.decisions) && history.decisions.every(d => linked(d) && timestamp(d.createdAt) &&
+      text(d.action) && (d.reason == null || text(d.reason))));
+    check(Array.isArray(history.official));
+    for (const entry of history.official) {
+      check(linked(entry) && entry.snapshot?.scope === "full");
+      snapshot(entry.snapshot);
+    }
+  }
+  return history;
+}
+
 const metrics = {
   ph: ["Planned Hours", "plannedHoursBands"],
   cq: ["Code Quality", "codeQualityOptions"],

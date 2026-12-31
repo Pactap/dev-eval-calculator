@@ -1,5 +1,6 @@
-import { validateConfig } from "../src/configValidation.js";
-import { isISODate } from "../src/utils.js";
+import { validReportId } from "../src/reportSignatures.js";
+import { configProblem, reviveConfig, validateConfig } from "../src/configValidation.js";
+import { validKey, validYear, validDate, validEntry, validLedger } from "../src/restrictedHolidays.js";
 import { createAuthority, DOCUMENT_LIMIT, forward } from "./storage.js";
 import { readDevelopers, updateDirectory, validateClaim, validateUsageImport } from "./directory.js";
 import { archive, ARCHIVE_LIMIT } from "./archive.js";
@@ -42,11 +43,13 @@ function matchesPasskey(input, secret) {
   return diff === 0;
 }
 
-function reportDigest(body) {
+const validDigest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+function verificationQuery(body) {
   let data;
   try { data = JSON.parse(body); } catch { return null; }
-  return isObject(data) && Object.keys(data).length === 1 &&
-    typeof data.sha256 === "string" && /^[a-f0-9]{64}$/.test(data.sha256) ? data.sha256 : null;
+  if (!isObject(data) || !Object.keys(data).length) return null;
+  return Object.entries(data).every(([key, value]) => key === "sha256" ? validDigest(value) :
+    key === "reportId" && validReportId(value)) ? data : null;
 }
 
 export default {
@@ -101,7 +104,7 @@ export default {
         if (body === null) return error(413, "Body too large");
       }
       // During rollout, the object may still run the previous request contract.
-      if (verifying && !reportDigest(body)) return error(400, "Expected a SHA-256 fingerprint");
+      if (verifying && !verificationQuery(body)) return error(400, "Expected a report ID or SHA-256 fingerprint");
       // Forward only a bounded body and precondition. Credentials stop here.
       const etag = request.headers.get("If-Match");
       if (method === "PUT" && !etag) return error(428, "If-Match required");
@@ -123,19 +126,6 @@ export default {
 };
 
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
-const validKey = key => typeof key === "string" && key.length <= 256 && !!key.trim();
-const validYear = year => typeof year === "string" && /^\d{4}$/.test(year);
-const validDate = (date, year) => isISODate(date) && date.slice(0, 4) === year;
-const entryFields = ["date", "empId", "label", "name", "sprintName", "quarterLabel"];
-function validEntry(entry, year) {
-  return isObject(entry) && validDate(entry.date, year) &&
-    Object.entries(entry).every(([key, value]) => entryFields.includes(key) && typeof value === "string");
-}
-function validLedger(value) {
-  return isObject(value) && Object.entries(value).every(([dev, years]) =>
-    validKey(dev) && isObject(years) && Object.entries(years).every(([year, entry]) =>
-      validYear(year) && validEntry(entry, year)));
-}
 function validSettings(value) {
   try { return validateConfig(value); } catch { return false; }
 }
@@ -148,10 +138,15 @@ async function handleRequest(request, env, store) {
   const { pathname } = new URL(request.url);
   if (!routes.get(pathname)?.includes(request.method)) return reply({ error: "Unknown operation" }, 404);
   if (pathname === "/reports/verify") {
-    const digest = reportDigest(await request.text());
-    if (!digest) return reply({ error: "Expected a SHA-256 fingerprint" }, 400);
+    const query = verificationQuery(await request.text());
+    if (!query) return reply({ error: "Expected a report ID or SHA-256 fingerprint" }, 400);
+    const { reportId, sha256 } = query;
+    const digest = reportId ? await store.ctx.storage.get("qr:" + reportId) : sha256;
+    if (digest === undefined) return reply({ verified: false });
+    if (!validDigest(digest)) throw new Error("Invalid report registry entry");
     const verified = await store.report(digest);
-    return reply({ verified });
+    if (reportId && !verified) throw new Error("Incomplete report registration");
+    return reply({ verified: verified && (!sha256 || sha256 === digest) });
   }
   const directory = pathname === "/developers";
   if (directory && request.method === "GET") return reply({ developers: await readDevelopers(store) });
@@ -167,7 +162,9 @@ async function handleRequest(request, env, store) {
   if (pathname === "/archive") return archive(store, data, value);
   if (request.method === "PUT") {
     if (request.headers.get("If-Match") !== etag) return reply({ error: "Document changed" }, 412);
-    if (!validate(data)) return reply({ error: "Invalid document" }, 400);
+    if (!validate(data) || (settings && configProblem(reviveConfig(data)))) {
+      return reply({ error: "Invalid document" }, 400);
+    }
     if (!settings) {
       const issue = await validateUsageImport(store, value, data);
       if (issue) return issue;

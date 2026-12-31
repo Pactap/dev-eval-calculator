@@ -1,14 +1,14 @@
 .directory, .dev-picker {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.55;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
 
 .directory {
-  padding: clamp(16px, 3vw, 24px);
+  padding: var(--inset);
   display: grid;
-  gap: 14px;
+  gap: 16px;
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -33,17 +33,17 @@
 .directory article { padding: 14px 4px; border-top: 1px solid var(--border-default); }
 .directory summary { margin-top: 6px; cursor: pointer; font-weight: 600; color: var(--accent); }
 .directory fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
-.directory legend { font-size: 15px; font-weight: 700; }
+.directory legend { font-size: 15px; font-weight: 600; }
 .directory__fields {
   margin: 16px 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
-  gap: 16px;
+  gap: var(--field-gap);
 }
 
 .directory__fields .input { margin-bottom: 4px; }
 .directory__review { color: var(--warning); background: var(--warning-bg); border-radius: var(--radius-sm); padding: 12px; }
-.directory fieldset .directory__actions { margin-top: 14px; }
+.directory fieldset .directory__actions { margin-top: 20px; justify-content: flex-end; }
 
 .dev-picker { margin-bottom: 14px; }
 .dev-usage__add .dev-picker { margin: 0; }
@@ -51,14 +51,14 @@
 .dev-picker__field { position: relative; }
 .dev-picker__menu {
   position: absolute;
-  z-index: 10;
+  z-index: 1000;
   top: calc(100% + 4px);
   width: 100%;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
   box-shadow: var(--shadow-lg);
-  max-height: min(18rem, 45vh);
+  max-height: min(320px, 45vh);
   overflow-y: auto;
 }
 

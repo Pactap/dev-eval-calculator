@@ -19,11 +19,11 @@
   border-bottom: 1px solid var(--border-default);
   white-space: nowrap;
 }
-.trends thead { background: var(--bg-elevated); }
+.trends thead { background: var(--accent-subtle); }
 .trends tbody th { font: inherit; text-transform: none; letter-spacing: normal; color: inherit; }
 .trends small { display: block; font-size: 12px; }
 .trends td:last-child { white-space: normal; }
-.trends td .btn { margin: 2px; min-height: 28px; font-size: 12px; white-space: nowrap; }
+.trends td .btn { margin: 2px; min-height: 32px; font-size: 12px; white-space: nowrap; }
 .trends__track {
   position: relative;
   margin-top: 6px;
@@ -39,3 +39,5 @@
 .trends__breakdown dl div { display: flex; justify-content: space-between; gap: 12px; }
 .trends__breakdown dd { color: var(--text-primary); }
 .trends__breakdown p { margin-top: 6px; font-size: 12px; }
+
+.trends :is(th,td):not(:first-child,:last-child) { text-align: right; }

@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useConfig } from "../configStore.jsx";
+import { useNotify } from "../notify.jsx";
+import { validateHistory } from "../history.js";
 import { approvalError, assembleSnapshots } from "../lifecycle.js";
 import { sprintDigits, sprintLabel } from "../utils.js";
 import { HistoryTrends } from "./HistoryTrends.jsx";
@@ -82,7 +84,7 @@ function Evidence({ item, reports }) {
   </article>;
 }
 
-function Archive({ history, developer, busy, onResume, onDownload, onSave }) {
+function Archive({ history, developer, busy, onResume, onDownload, onSave, onRefresh }) {
   const [review, onReview] = useState(null);
   const [filter, setFilter] = useState("");
   const [type, setType] = useState("");
@@ -135,13 +137,13 @@ function Archive({ history, developer, busy, onResume, onDownload, onSave }) {
   return <>
     <div className="history__actions">
       <label><span className="label">Period</span>
-        <select className="input" value={filter} onChange={e => { setFilter(e.target.value); setSelected([]); }}>
+        <select className="input" disabled={busy} value={filter} onChange={e => { setFilter(e.target.value); setSelected([]); }}>
           <option value="">All periods</option>
           {[...groups].map(([key, group]) => <option key={key} value={key}>{group.plan.quarterLabel} · {key}</option>)}
         </select>
       </label>
       <label><span className="label">Report type</span>
-        <select className="input" value={type} onChange={e => { setType(e.target.value); setSelected([]); }}>
+        <select className="input" disabled={busy} value={type} onChange={e => { setType(e.target.value); setSelected([]); }}>
           <option value="">All types</option>
           {Object.entries(types).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
@@ -182,7 +184,7 @@ function Archive({ history, developer, busy, onResume, onDownload, onSave }) {
           const checked = selected.includes(r);
           return <tr key={r.id}>
             <td>{!r.withdrawn && <input type="checkbox" aria-label={"Compare " + version(r) + " · " + period(r.snapshot) + " · " + stamp(r.createdAt)}
-              checked={checked} disabled={!checked && selected.length === 2}
+              checked={checked} disabled={busy || (!checked && selected.length === 2)}
               onChange={() => setSelected(checked ? selected.filter(x => x !== r) : [...selected, r])} />}</td>
             <th scope="row"><strong>{version(r)} · {plan.quarterLabel}</strong>
               <div>{period(r.snapshot)}</div>
@@ -220,12 +222,14 @@ function Archive({ history, developer, busy, onResume, onDownload, onSave }) {
       </div>)}</div>
     </details>}
     <HistoryTrends history={history} onView={view} />
-    {review && <Review review={review} reports={reports} busy={busy} onClose={() => onReview(null)} onSave={onSave} />}
+    {review && <Review review={review} reports={reports} busy={busy} onClose={() => onReview(null)} onSave={onSave} onRefresh={onRefresh} />}
   </>;
 }
 
-function Review({ review, reports, busy, onClose, onSave }) {
+function Review({ review, reports, busy, onClose, onSave, onRefresh }) {
   const dialog = useRef(null);
+  const [error, setError] = useState("");
+  const close = error ? onRefresh : onClose;
   const { title, action, items, message } = review;
   const required = action === "withdraw" || items.length > 1;
   useLayoutEffect(() => {
@@ -234,10 +238,11 @@ function Review({ review, reports, busy, onClose, onSave }) {
     return () => node.close();
   }, []);
   return <dialog className="card history__review" ref={dialog} aria-labelledby="history-review-title"
-    onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
-    <form autoComplete="off" onSubmit={e => {
+    onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
+    <form autoComplete="off" onSubmit={async e => {
       e.preventDefault();
-      if (action) onSave(action, items.at(-1).reportIds, new FormData(e.currentTarget).get("reason").trim());
+      if (busy || error) return;
+      if (action) setError(await onSave(action, items.at(-1).reportIds, new FormData(e.currentTarget).get("reason").trim()));
       else onClose();
     }}>
       <h2 id="history-review-title">{title}</h2>
@@ -246,55 +251,74 @@ function Review({ review, reports, busy, onClose, onSave }) {
         {items.map(item => <Evidence key={item.label} item={item} reports={reports} />)}
       </div>
       {action && <label><span className="label">Reason</span>
-        <input name="reason" className="input" required={required} maxLength={256}
+        <input name="reason" className="input" required={required} readOnly={busy || !!error} maxLength={256}
           pattern={required ? ".*\\S.*" : undefined} placeholder={required ? "Explain this change" : "Optional"} />
       </label>}
       <div className="history__actions">
-        {action && <button disabled={busy} className={"btn " + (action === "withdraw" ? "btn--danger" : "btn--primary")}>
+        {error && <p role="alert">{error}</p>}
+        {action && !error && <button disabled={busy} className={"btn " + (action === "withdraw" ? "btn--danger" : "btn--primary")}>
           {busy ? "Saving…" : "Confirm decision"}
         </button>}
-        <button type="button" className="btn" disabled={busy} onClick={onClose}>{action ? "Cancel" : "Close"}</button>
+        <button type="button" className="btn" disabled={busy} onClick={close}>{error ? "Refresh history" : action ? "Cancel" : "Close"}</button>
       </div>
     </form>
   </dialog>;
 }
 
 export function ReportHistory({ developer, onResume, onDownload, onClose }) {
-  const { adminRequest } = useConfig();
+  const { adminRequest, sessionActive } = useConfig();
+  const notify = useNotify();
   const [history, setHistory] = useState(null);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const { id: developerId, revision: developerRevision } = developer;
   const loading = !history && !error;
+  const refresh = () => setReload(n => n + 1);
 
   useEffect(() => {
     let active = true;
     setHistory(null);
     setError("");
     adminRequest("/archive", { action: "history", developerId, developerRevision })
-      .then(result => { if (active) setHistory(result); })
-      .catch(e => { if (active) setError(e.message); });
+      .then(result => { if (active) setHistory(validateHistory(result, developerId)); })
+      .catch(e => {
+        if (!active) return;
+        setError(e.message);
+        notify.error("Could not load report history. Refresh the archive to retry.");
+      });
     return () => { active = false; };
-  }, [adminRequest, developerId, developerRevision, reload]);
+  }, [adminRequest, developerId, developerRevision, reload, notify]);
 
   async function save(action, reportIds, reason) {
+    if (busy) return;
     setBusy(true);
     try {
-      await adminRequest("/archive", { action, developerId, developerRevision, reportIds, reason,
+      const result = await adminRequest("/archive", { action, developerId, developerRevision, reportIds, reason,
         expectedRevision: history.revision });
-      setReload(n => n + 1);
+      if (!sessionActive()) return;
+      if (result.ok !== true) throw new Error("The archive did not confirm your decision.");
+      notify.success({ approve: "Sprint approved.", confirm: "Official result confirmed.", withdraw: "Report withdrawn." }[action]);
+      refresh();
     } catch (e) {
-      setHistory(null);
-      setError(e.message + " Refresh and review the latest decisions before trying again.");
+      if (!sessionActive()) return;
+      notify.warning("Archive decision unconfirmed. Review the latest history before retrying.");
+      return e.message + " Copy your reason before refreshing. Review the latest decisions before retrying.";
     } finally { setBusy(false); }
   }
 
   async function download(report) {
+    if (busy) return;
     setError("");
     setBusy(true);
-    try { await onDownload(report); }
-    catch (e) { setError(e.message); }
+    try {
+      await onDownload(report);
+      if (sessionActive()) notify.success("Verified PDF download started.");
+    } catch (e) {
+      if (!sessionActive()) return;
+      setError(e.message);
+      notify.error("Could not download the archived PDF. Review the error in report history.");
+    }
     finally { setBusy(false); }
   }
 
@@ -304,13 +328,13 @@ export function ReportHistory({ developer, onResume, onDownload, onClose }) {
         <strong>{developer.firstName} {developer.lastName} · {developer.empId} · {developer.designation}</strong>
       </div>
       <div className="history__actions">
-        <button className="btn" disabled={busy || loading} onClick={() => setReload(n => n + 1)}>Refresh</button>
+        <button className="btn" disabled={busy || loading} onClick={refresh}>Refresh</button>
         <button className="btn" disabled={busy} onClick={onClose}>Close history</button>
       </div>
     </div>
     {loading && <div role="status">Loading history…</div>}
     {error && <div role="alert" className="settings-panel__error">{error}</div>}
     {history && (!history.reports.length ? <div role="status">No reports yet for this developer.</div> :
-      <Archive history={history} developer={developer} onSave={save} onResume={onResume} onDownload={download} busy={busy} />)}
+      <Archive history={history} developer={developer} onSave={save} onRefresh={refresh} onResume={onResume} onDownload={download} busy={busy} />)}
   </section>;
 }

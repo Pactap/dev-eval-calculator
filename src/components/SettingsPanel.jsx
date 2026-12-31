@@ -1,5 +1,7 @@
 import { useState, useRef } from "react";
 import { useConfig } from "../configStore.jsx";
+import { useNotify } from "../notify.jsx";
+import { readImportText } from "../bulkIO.js";
 import { downloadBlob } from "../utils.js";
 
 const WEIGHT_KEYS = [
@@ -16,6 +18,7 @@ const BAND_GROUPS = [
 ];
 
 const num = (v) => (v === "" ? 0 : parseFloat(v));
+const percent = (weight) => Number((weight * 100).toFixed(8));
 
 function fmtMax(v) {
   if (v === Infinity || v === null || v === undefined) return "";
@@ -78,10 +81,10 @@ function ListEditor({ title, addLabel, items, columns, newItem, onChange }) {
                   </td>
                 ))}
                 <td className="settings-panel__order-cell">
-                  <button className="btn btn--xs" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-                  <button className="btn btn--xs" disabled={i === items.length - 1} onClick={() => move(i, 1)}>↓</button>
+                  <button className="btn btn--xs" aria-label={`Move ${title} row ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+                  <button className="btn btn--xs" aria-label={`Move ${title} row ${i + 1} down`} disabled={i === items.length - 1} onClick={() => move(i, 1)}>↓</button>
                 </td>
-                <td><button className="btn btn--xs btn--danger" disabled={items.length <= 1} onClick={() => remove(i)}>×</button></td>
+                <td><button className="btn btn--xs btn--danger" aria-label={`Remove ${title} row ${i + 1}`} disabled={items.length <= 1} onClick={() => remove(i)}>×</button></td>
               </tr>
             ))}
           </tbody>
@@ -106,12 +109,12 @@ function RulesView({ config, weightSumPct, weightsValid }) {
           {WEIGHT_KEYS.map(w => (
             <div key={w.key} className="rules-view__weight">
               <span className="rules-view__weight-label">{w.label}</span>
-              <span className="rules-view__weight-val">{(config.weights[w.key] * 100).toFixed(0)}%</span>
+              <span className="rules-view__weight-val">{percent(config.weights[w.key])}%</span>
             </div>
           ))}
           <div className={`rules-view__weight rules-view__weight--total${weightsValid ? "" : " rules-view__weight--bad"}`}>
             <span className="rules-view__weight-label">Total</span>
-            <span className="rules-view__weight-val">{weightSumPct.toFixed(0)}%</span>
+            <span className="rules-view__weight-val">{weightSumPct}%</span>
           </div>
         </div>
       </div>
@@ -153,6 +156,7 @@ function RulesView({ config, weightSumPct, weightsValid }) {
 const SYNC_LABELS = {
   idle: "Auto-saves to server",
   saving: "Saving…",
+  invalid: "Correct the settings below to save",
   saved: "Saved to server",
   error: "Not synced — check the connection and reload after exporting edits",
   conflict: "Shared settings changed — export edits before reloading",
@@ -207,46 +211,61 @@ function FormulaView() {
 }
 
 export function SettingsPanel() {
-  const { config, updateWeights, updateKey, reset, exportJson, importJson, configApiEnabled, configSync, unlocked } = useConfig();
+  const { config, updateWeights, updateKey, reset, exportJson, importJson, configApiEnabled, configSync, configIssue, retryConfig, unlocked } = useConfig();
+  const notify = useNotify();
   const [open, setOpen] = useState(true);
-  const [importErr, setImportErr] = useState("");
+  const [fileError, setFileError] = useState("");
+  const [reading, setReading] = useState(false);
   const fileInputRef = useRef(null);
 
   // Sum over the canonical keys (not Object.values) so a missing key is caught
   // rather than silently excluded from the total.
   const weightSum = WEIGHT_KEYS.reduce((a, w) => a + (Number(config.weights[w.key]) || 0), 0);
-  const weightSumPct = (weightSum * 100);
-  const weightsValid = Math.abs(weightSum - 1) < 0.001;
+  const weightSumPct = percent(weightSum);
+  const weightsValid = Math.abs(weightSum - 1) <= 1e-9 && WEIGHT_KEYS.every(w => config.weights[w.key] >= 0);
 
   const setWeight = (k, v) => {
     const n = parseFloat(v);
     updateWeights({ [k]: isNaN(n) ? 0 : n / 100 });
   };
 
-  const doExport = () => {
-    const json = exportJson();
-    const blob = new Blob([json], { type: "application/json" });
-    downloadBlob(blob, `dev-eval-config-${new Date().toISOString().slice(0, 10)}.json`);
+  const fileFailure = message => {
+    setFileError(message);
+    notify.error(message);
   };
 
-  const doImport = (e) => {
+  const doExport = () => {
+    setFileError("");
+    try {
+      const blob = new Blob([exportJson()], { type: "application/json" });
+      downloadBlob(blob, `dev-eval-config-${new Date().toISOString().slice(0, 10)}.json`);
+      notify.success("Settings download started.");
+    } catch (err) {
+      fileFailure("Export failed: " + err.message);
+    }
+  };
+
+  const doImport = async (e) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      try {
-        importJson(evt.target.result);
-        setImportErr("");
-      } catch (err) {
-        setImportErr(`Import failed: ${err.message}`);
-      }
-    };
-    reader.readAsText(file);
+    if (!file || reading) return;
     e.target.value = "";
+    setReading(true);
+    setFileError("");
+    try {
+      const text = await readImportText(file);
+      if (!fileInputRef.current) return;
+      importJson(text, next => window.confirm("Replace scoring rules and holiday calendars for all years?\n\n" +
+        `Company holidays: ${config.holidays.length} → ${next.holidays.length}\n` +
+        `Restricted holidays: ${config.restrictedHolidayPool.length} → ${next.restrictedHolidayPool.length}\n\n` +
+        "Missing settings will revert to defaults. Download a backup first if you need the current settings."));
+    } catch (err) {
+      if (fileInputRef.current) fileFailure("Import failed: " + err.message);
+    } finally { setReading(false); }
   };
 
   const doReset = () => {
     if (window.confirm("Reset all scoring rules to defaults? This clears your customizations.")) {
+      setFileError("");
       reset();
     }
   };
@@ -258,11 +277,11 @@ export function SettingsPanel() {
           <div className="eyebrow">Scoring rules</div>
           <h2>Evaluation Parameters</h2>
           <p className="settings-panel__desc">
-            Weights: PH {(config.weights.ph * 100).toFixed(0)}% ·
-            CQ {(config.weights.cq * 100).toFixed(0)}% ·
-            EF {(config.weights.eff * 100).toFixed(0)}% ·
-            IP {(config.weights.ip * 100).toFixed(0)}%
-            {!weightsValid && <span className="settings-panel__warn"> (sum {weightSumPct.toFixed(0)}% ≠ 100%)</span>}
+            Weights: PH {percent(config.weights.ph)}% ·
+            CQ {percent(config.weights.cq)}% ·
+            EF {percent(config.weights.eff)}% ·
+            IP {percent(config.weights.ip)}%
+            {!weightsValid && <span className="settings-panel__warn"> (check weights)</span>}
           </p>
         </div>
         <div className="settings-panel__actions">
@@ -277,10 +296,11 @@ export function SettingsPanel() {
           {unlocked ? (
             <div className="settings-panel__toolbar">
               <button className="btn btn--sm" onClick={doExport}>Export JSON</button>
-              <button className="btn btn--sm" onClick={() => fileInputRef.current?.click()}>Import JSON</button>
-              <input ref={fileInputRef} type="file" accept="application/json" style={{ display: "none" }} onChange={doImport} />
-              <button className="btn btn--sm btn--danger" onClick={doReset}>Reset defaults</button>
+              <button className="btn btn--sm" disabled={reading} onClick={() => fileInputRef.current?.click()}>{reading ? "Reading…" : "Import JSON"}</button>
+              <input ref={fileInputRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={doImport} />
+              <button className="btn btn--sm btn--danger" disabled={reading} onClick={doReset}>Reset defaults</button>
               {configApiEnabled && <SyncIndicator state={configSync} />}
+              {retryConfig && <button className="btn btn--sm" onClick={retryConfig}>Retry save</button>}
             </div>
           ) : (
             <p className="settings-panel__desc" style={{ margin: 0 }}>Read-only · unlock in the Administration header to edit.</p>
@@ -291,7 +311,8 @@ export function SettingsPanel() {
               Edits save automatically and are public. Keep employee details out of settings.
             </p>
           )}
-          {importErr && <div className="settings-panel__error">{importErr}</div>}
+          {fileError && <div className="settings-panel__error" role="alert">{fileError}</div>}
+          {configIssue && <div className="settings-panel__error" role="status">{configIssue}</div>}
 
           <FormulaView />
 
@@ -303,15 +324,15 @@ export function SettingsPanel() {
                   {WEIGHT_KEYS.map(w => (
                     <label key={w.key} className="settings-panel__weight-field">
                       <span className="label">{w.label}</span>
-                      <input type="number" min="0" max="100" step="1"
-                        value={(config.weights[w.key] * 100).toFixed(0)}
+                      <input type="number" min="0" max="100" step="any"
+                        value={percent(config.weights[w.key])}
                         onChange={e => setWeight(w.key, e.target.value)}
                         className="input" />
                       <span className="settings-panel__unit">%</span>
                     </label>
                   ))}
                   <div className={`settings-panel__sum${weightsValid ? " settings-panel__sum--ok" : " settings-panel__sum--bad"}`}>
-                    Sum: {weightSumPct.toFixed(0)}%
+                    Sum: {weightSumPct}%
                   </div>
                 </div>
               </div>

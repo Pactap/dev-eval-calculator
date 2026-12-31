@@ -4,7 +4,7 @@ import { generateSprintPeriods, evaluationEndFrom } from "../src/utils.js";
 import { createSprint, DEFAULT_CONFIG } from "../src/constants.js";
 import {
   approvalError, assembleSnapshots, eligibleDays, makeSnapshot, samePlan, reportDays, recheckSnapshot,
-  resumeSprints, scoringBasis,
+  observations, resumeSprints, scoringBasis,
 } from "../src/lifecycle.js";
 
 const developer = {
@@ -25,6 +25,51 @@ const full = (rows = sprints, changes = {}) => makeSnapshot({ ...period, sprints
 const one = row => full(sprints, { included: [row], scope: "sprint" });
 const roundTrip = obj => JSON.parse(JSON.stringify(obj));
 const today = "2026-04-18";
+
+test("finite sprint scores cannot overflow the stored report total", () => {
+  const rows = ["2026-04-06", "2026-04-07"].map((date, i) => createSprint({
+    startDate: date, endDate: date, number: i + 1, completedHours: "6",
+    assignedTickets: "1", closedTickets: "2", locked: true,
+  }));
+  assert.throws(() => full(rows, { quarterBase: 1.5e308, quarterEnd: rows[1].endDate }), /Report totals exceed/);
+});
+
+test("observation parsing accepts fractional hours and rejects long malformed input", () => {
+  assert.equal(observations({ completedHours: ".5e1" }, true).completedHours, "5");
+  assert.throws(() => observations({ completedHours: "7".repeat(100000) + "x" }), /non-negative/);
+});
+
+test("multi-year progress resumes with the original dates, scores and open work", () => {
+  const range = { quarterStart: "2026-01-01", quarterEnd: "2028-12-31" };
+  const rows = generateSprintPeriods(range.quarterStart, range.quarterEnd, 15)
+    .map((s, i) => createSprint({ ...s, locked: i < 33, completedHours: i < 40 ? "6" : "" }));
+  const report = full(rows, range);
+  assert.equal(report.plan.slots.length, 79);
+  assert.deepEqual(recheckSnapshot(report, developer), report);
+  assert.deepEqual(full(resumeSprints(report), range), report);
+  assert.ok(JSON.stringify(report).length < 256 * 1024);
+  assert.throws(() => full(rows, { ...range, quarterEnd: "2029-01-01" }), /1,096/);
+  assert.equal(generateSprintPeriods("2025-01-01", "9999-12-31").length, 0);
+});
+
+test("a long frozen plan stores its calendar once and restores individual leave on resume", () => {
+  const quarterStart = "2026-01-01", quarterEnd = "2028-12-31";
+  const holidays = eligibleDays(quarterStart, quarterEnd, []).filter((_, i) => i % 8 === 0);
+  const date = "2026-01-02";
+  const config = { ...DEFAULT_CONFIG, holidays, restrictedHolidayPool: [{ date }] };
+  const plan = { quarterStart, quarterEnd, config, quarterLabel: "Multi-quarter" };
+  const rows = generateSprintPeriods(quarterStart, quarterEnd, 15).map((s, i) =>
+    createSprint({ ...s, completedHours: "42", locked: true, restrictedHoliday: i ? "" : date }));
+  const report = full(rows, plan);
+  assert.ok(Buffer.byteLength(JSON.stringify(report)) < 256 * 1024);
+  assert.equal(approvalError(report, "2029-01-01"), "");
+  assert.deepEqual(recheckSnapshot(report, developer), report);
+  const resumed = resumeSprints(report);
+  assert.deepEqual(resumed[0].sprintHolidays, [...holidays, date]);
+  assert.deepEqual(resumed[1].sprintHolidays, holidays);
+  assert.deepEqual(full(resumed, plan), report);
+  assert.deepEqual(full().sprints[0].sprintHolidays, []);
+});
 
 test("out of order, direct, progress and resumed work agree on exact days and unrounded results", () => {
   const direct = full();
@@ -96,6 +141,8 @@ test("approval needs reviewed elapsed work, explicit zero, positive allocation a
   assert.match(approvalError(full(), last.endDate), /period/i);
   assert.throws(() => full(sprints, { quarterLabel: "  " }), /quarter/i);
   assert.throws(() => full(sprints, { config: { weights: { ph: 0.3 } } }), /weight/i);
+  const grades = DEFAULT_CONFIG.codeQualityOptions;
+  assert.throws(() => full(sprints, { config: { ...DEFAULT_CONFIG, codeQualityOptions: [...grades, grades[0]] } }), /unique name/);
   assert.match(approvalError(full([first]), today), /missing|cover/i);
   assert.match(approvalError(full([{ ...first, endDate: "2026-04-09" }, { ...last, startDate: "2026-04-13" }]), today), /cover/i);
   assert.throws(() => full([first, { ...last, startDate: "2026-04-09", endDate: "2026-04-15" }]), /overlap/i);

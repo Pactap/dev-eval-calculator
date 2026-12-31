@@ -1,26 +1,32 @@
 import { useState } from "react";
 import { useConfig } from "../configStore.jsx";
-import { formatDate, isWeekend } from "../utils.js";
+import { useNotify } from "../notify.jsx";
+import { formatDate, isWeekend, istDate } from "../utils.js";
 
 // Admin-declared calendar data spans many years; a single year is shown at a time.
-const YEARS = Array.from({ length: 2050 - 2025 + 1 }, (_, i) => 2025 + i);
+const YEARS = Array.from({ length: 2050 - 2025 + 1 }, (_, i) => String(2025 + i));
 
 const yearOf = (iso) => String(iso || "").slice(0, 4);
 
 export function HolidayManager({ defaultYear }) {
-  const { config, updateKey, unlocked } = useConfig();
+  const { config, updateKey, unlocked, rhLedger, retryConfig, configIssue } = useConfig();
+  const notify = useNotify();
   const holidays = config.holidays || [];
   const holidayNames = config.holidayNames || {};
   const pool = config.restrictedHolidayPool || [];
 
-  const initialYear = String(defaultYear || new Date().getFullYear());
-  const [year, setYear] = useState(YEARS.map(String).includes(initialYear) ? initialYear : "2026");
+  const [year, setYear] = useState(() => String(defaultYear || yearOf(istDate(new Date()))));
+  const years = [...new Set([...YEARS, year, ...holidays.map(yearOf), ...pool.map(e => yearOf(e.date))])].sort();
 
   const [newHoliday, setNewHoliday] = useState("");
   const [newHolidayName, setNewHolidayName] = useState("");
   const [newRhDate, setNewRhDate] = useState("");
   const [newRhLabel, setNewRhLabel] = useState("");
   const [error, setError] = useState("");
+  function invalid(message) {
+    setError(message);
+    notify.warning(message);
+  }
 
   const yearMin = `${year}-01-01`;
   const yearMax = `${year}-12-31`;
@@ -30,15 +36,16 @@ export function HolidayManager({ defaultYear }) {
 
   const addHoliday = () => {
     if (!newHoliday) return;
-    if (yearOf(newHoliday) !== year) { setError(`Pick a date in ${year}.`); return; }
-    if (holidays.includes(newHoliday)) { setError("That date is already a company holiday."); return; }
-    if (pool.some((e) => e.date === newHoliday)) { setError("That date is in the restricted-holiday pool — remove it there first."); return; }
+    if (yearOf(newHoliday) !== year) return invalid(`Pick a date in ${year}.`);
+    if (holidays.includes(newHoliday)) return invalid("That date is already a company holiday.");
+    if (pool.some((e) => e.date === newHoliday)) return invalid("Remove that date from Restricted Holidays first.");
     updateKey("holidays", [...holidays, newHoliday]);
     if (newHolidayName.trim()) updateKey("holidayNames", { ...holidayNames, [newHoliday]: newHolidayName.trim() });
     setNewHoliday(""); setNewHolidayName(""); setError("");
   };
 
   const removeHoliday = (date) => {
+    setError("");
     updateKey("holidays", holidays.filter((d) => d !== date));
     if (holidayNames[date]) {
       const next = { ...holidayNames };
@@ -49,15 +56,18 @@ export function HolidayManager({ defaultYear }) {
 
   const addRh = () => {
     if (!newRhDate) return;
-    if (yearOf(newRhDate) !== year) { setError(`Pick a date in ${year}.`); return; }
-    if (!newRhLabel.trim()) { setError("Give the restricted holiday a name (e.g. Holi)."); return; }
-    if (pool.some((e) => e.date === newRhDate)) { setError("That date is already in the restricted-holiday pool."); return; }
-    if (holidays.includes(newRhDate)) { setError("That date is already a company holiday — everyone is off, so it can't be a restricted holiday."); return; }
+    if (yearOf(newRhDate) !== year) return invalid(`Pick a date in ${year}.`);
+    if (!newRhLabel.trim()) return invalid("Enter a name for the restricted holiday.");
+    if (pool.some((e) => e.date === newRhDate)) return invalid("That date is already a restricted holiday.");
+    if (holidays.includes(newRhDate)) return invalid("Remove that date from Company Holidays first.");
     updateKey("restrictedHolidayPool", [...pool, { date: newRhDate, label: newRhLabel.trim() }]);
     setNewRhDate(""); setNewRhLabel(""); setError("");
   };
 
   const removeRh = (date) => {
+    if (Object.values(rhLedger).some(entries => entries[year]?.date === date) &&
+        !window.confirm(`Remove ${formatDate(date)} from the calendar? Recorded usage will remain in Holiday usage.`)) return;
+    setError("");
     updateKey("restrictedHolidayPool", pool.filter((e) => e.date !== date));
   };
 
@@ -70,8 +80,11 @@ export function HolidayManager({ defaultYear }) {
         </div>
         <label className="holiday-manager__year">
           <span className="label">Year</span>
-          <select className="input" value={year} onChange={(e) => { setYear(e.target.value); setError(""); }}>
-            {YEARS.map((y) => <option key={y} value={String(y)}>{y}</option>)}
+          <select className="input" value={year} onChange={(e) => {
+            setYear(e.target.value);
+            setNewHoliday(""); setNewRhDate(""); setError("");
+          }}>
+            {years.map((y) => <option key={y} value={y}>{y}</option>)}
           </select>
         </label>
       </div>
@@ -79,7 +92,9 @@ export function HolidayManager({ defaultYear }) {
       {!unlocked && (
         <div className="holiday-manager__hint">Read-only · unlock in the Administration header to edit</div>
       )}
-      {error && <div className="config-notice config-notice--warn" role="alert">{error}</div>}
+      {error && <div className="config-notice config-notice--warn" role="status">{error}</div>}
+      {configIssue && <div className="config-notice config-notice--warn" role="status">{configIssue}</div>}
+      {retryConfig && <button className="btn btn--sm" onClick={retryConfig}>Retry save</button>}
 
       <div className="holiday-manager__cols">
         {/* Company holidays -------------------------------------------------- */}

@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 The format is inspired by Keep a Changelog, and this project follows semantic versioning.
 
+## 4.14.0 - 2026-12-31
+
+- Verify shared Admin issuance directly from a QR code. Compare the original PDF with its registered fingerprint to check the exact file.
+- Resume multi-quarter evaluations of up to 1,096 days and review open sprints before export.
+- Keep the sprint list fixed while a period is locked. Reuse an active Admin session after confirming the export.
+- Apply Pactap styling to the calculator and reports. Improve Admin validation, notifications, failed-save recovery and General user downloads.
+
 ## 4.13.0 - 2026-12-31
 
 - Review the developer’s existing reports and download originals before saving. Check that the archive revision is still current.

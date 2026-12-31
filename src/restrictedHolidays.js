@@ -1,3 +1,5 @@
+import { isISODate } from "./utils.js";
+
 // Per-developer, per-calendar-year ledger of restricted (optional) holidays.
 // A developer may take at most ONE restricted holiday per calendar year; this
 // ledger remembers what was claimed so a second one is prevented across separate
@@ -5,29 +7,36 @@
 
 const LEDGER_KEY = "rhLedger.v1";
 
-// localStorage is absent in Node (tests) and SSR; degrade to an in-memory shim
-// so the pure quota logic stays testable and never throws.
-const memory = {};
-function store() {
-  try {
-    if (typeof localStorage !== "undefined" && localStorage) return localStorage;
-  } catch { /* access can throw in locked-down contexts */ }
-  return {
-    getItem: (k) => (k in memory ? memory[k] : null),
-    setItem: (k, v) => { memory[k] = String(v); },
-  };
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+export const validKey = key => typeof key === "string" && key.length <= 256 && !!key.trim();
+export const validYear = year => typeof year === "string" && /^\d{4}$/.test(year);
+export const validDate = (date, year) => isISODate(date) && date.slice(0, 4) === year;
+const entryFields = ["date", "empId", "label", "name", "sprintName", "quarterLabel"];
+export function validEntry(entry, year) {
+  return isObject(entry) && validDate(entry.date, year) &&
+    Object.entries(entry).every(([key, value]) => entryFields.includes(key) && typeof value === "string");
 }
-
+export function validLedger(value) {
+  return isObject(value) && Object.entries(value).every(([dev, years]) =>
+    validKey(dev) && isObject(years) && Object.entries(years).every(([year, entry]) =>
+      validYear(year) && validEntry(entry, year)));
+}
 export function loadLedger() {
+  let raw;
+  try { raw = localStorage.getItem(LEDGER_KEY); }
+  catch { throw new Error("Cannot read holiday usage. Allow browser storage and retry."); }
+  if (raw === null) return {};
   try {
-    return JSON.parse(store().getItem(LEDGER_KEY)) || {};
-  } catch {
-    return {};
-  }
+    const ledger = JSON.parse(raw);
+    if (validLedger(ledger)) return ledger;
+  } catch { /* Preserve the original for recovery. */ }
+  throw new Error("Saved holiday usage is damaged. Recover it from a backup before editing.");
 }
 
 export function saveLedger(ledger) {
-  store().setItem(LEDGER_KEY, JSON.stringify(ledger));
+  if (!validLedger(ledger)) throw new Error("Check holiday dates and employee details before saving.");
+  try { localStorage.setItem(LEDGER_KEY, JSON.stringify(ledger)); }
+  catch { throw new Error("Holiday usage was not saved. Check browser storage permissions and available space."); }
 }
 
 /**

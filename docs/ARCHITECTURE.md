@@ -35,7 +35,7 @@ The selected sprint rows, their results and their summary feed both the browser 
 
 `completedSprints` selects locked rows with a positive base, no frozen cross-period adjustment, both dates inside the evaluation and an end date before the current date in India. Provisional reports use only those snapshots for totals, detail and charts. The quarter's daily rate remains the scoring basis. The percentage of base uses the included sprints' combined base. The filename and report timestamp use the same instant in India Standard Time.
 
-`pdfReport.js` renders one blob. Unsigned and local-only reports stay in the browser. Shared Admin exports submit the PDF and a structured snapshot to `POST /archive`. The Worker checks the person and scoring inputs using `lifecycle.js`, stores the original with its signature, and returns the authoritative file. The client checks the returned digest before download. `POST /reports/verify` accepts only the fingerprint. Private developer records are managed separately via `/developers`.
+`pdfReport.js` renders one blob. Unsigned and local-only reports stay in the browser. Shared Admin exports submit the PDF and a structured snapshot to `POST /archive`. The Worker checks the person and scoring inputs using `lifecycle.js`, stores the original with its signature, and returns the authoritative file. The client checks the returned digest before download. `POST /reports/verify` accepts the report ID for a scan, the file fingerprint for an upload, or both for a comparison. Only a comparison binds the file to a particular scanned ID. Private developer records are managed separately via `/developers`.
 
 ## Configuration and migration
 

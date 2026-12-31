@@ -15,7 +15,7 @@ function completedInsights(completed, quarterBase, totalWorkingDays, warnings) {
     && Number.isFinite(r.total) && !r.missingGrade && !r.leaks);
   const target = positive(quarterBase) && positive(totalWorkingDays);
   if (!valid) warnings.push("Check the frozen scores and bases of completed sprints.");
-  if (!target) warnings.push("Set a positive quarter base and working days.");
+  if (!target) warnings.push("Set a positive evaluation base and working days.");
 
   const scores = valid ? results.map(r => 100 * r.total / r.bp) : [];
   let growth = "Two completed sprints are needed to compare scores.";
@@ -33,15 +33,15 @@ function completedInsights(completed, quarterBase, totalWorkingDays, warnings) {
 
   const earned = valid ? sum(results, "total") : 0;
   const needed = quarterBase - earned;
-  const recovery = !target || !valid ? "Check the quarter target and completed scores."
-    : needed < 0.005 ? "Completed sprints have met the quarter target."
-    : `Completed sprints earned ${points(earned)} points. Another ${points(needed)} would meet the quarter target.`;
+  const recovery = !target || !valid ? "Check the evaluation target and completed scores."
+    : needed < 0.005 ? "Completed sprints have met the evaluation target."
+    : `Completed sprints earned ${points(earned)} points. Another ${points(needed)} would meet the evaluation target.`;
   const changedRate = target && valid && results.some(r =>
     Math.abs(r.bp - quarterBase / totalWorkingDays * r.wd) > 0.000001);
   if (changedRate) warnings.push("Some locked sprints use a different daily rate. Review their allocations before forecasting.");
   const estimate = target && valid && !changedRate && hasActivity(results) ? earned / sum(results, "bp") * quarterBase : null;
   const forecast = Number.isFinite(estimate)
-    ? `Estimated quarter score is ${points(estimate)} points based on completed sprints.`
+    ? `Estimated evaluation score is ${points(estimate)} points based on completed sprints.`
     : changedRate ? "Estimate unavailable because the daily rate has changed."
     : "Estimate unavailable until completed sprints have valid scores and activity.";
   return { growth, consistency, recovery, forecast };
@@ -99,7 +99,7 @@ export function reportInsights({ sprints, sprintResults, completed, quarterBase,
   const warnings = [];
   if (!rows.length || rows.length < sprints.length) warnings.push("Check sprint dates, productive days and scores.");
   if (sprints.some(s => !s.locked)) warnings.push("Open sprints can still change the score.");
-  if (rows.some(r => r.leaks)) warnings.push("Partial sprints use only the base for days in the quarter.");
+  if (rows.some(r => r.leaks)) warnings.push("Partial sprints use only the base for days in the evaluation period.");
   if (rows.some(r => r.missingGrade)) warnings.push("Select a code quality grade for each sprint.");
   if (rows.some(r => r.noActivity)) warnings.push("Some sprints have no activity recorded.");
   if (rows.some(r => !r.noActivity && !r.assigned)) warnings.push("Check sprints with no assigned tickets.");

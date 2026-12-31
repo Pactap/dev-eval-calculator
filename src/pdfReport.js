@@ -17,15 +17,15 @@ ChartJS.register(
   BarElement, LineElement, PointElement, ArcElement, Filler, Tooltip, Legend,
 );
 
-/* ---- Palette (Fortune-500 restrained navy/slate) ---- */
-const NAVY = [30, 58, 138];
-const ACCENT = [29, 78, 216];
-const INK = [17, 38, 68];
-const MUTED = [74, 97, 134];
-const RULE = [226, 232, 240];
-const ALT = [246, 249, 252];
-const POS = [4, 120, 87];
-const NEG = [180, 35, 24];
+/* Pactap light theme for print */
+const FOREST = [23, 67, 47];
+const ACCENT = [36, 109, 77];
+const INK = [24, 45, 36];
+const MUTED = [87, 101, 93];
+const RULE = [210, 220, 212];
+const ALT = [243, 246, 242];
+const POS = [30, 91, 65];
+const NEG = [179, 50, 42];
 const WHITE = [255, 255, 255];
 
 const MARGIN = { top: 101, bottom: 60, left: 36, right: 36 };
@@ -56,7 +56,7 @@ const dash = (v) => (v == null || v === "" ? "-" : A(v));
  * Return the exact bytes to register and download. Never render the document twice.
  * Throws on failure so the caller can surface an error to the user.
  */
-export function generateQuarterlyReportPDF(data) {
+export async function generateQuarterlyReportPDF(data) {
   const {
     quarterStart, quarterEnd, quarterBase, dailyCapacity, holidays = [],
     holidayNames = {}, restrictedHolidayPool = [],
@@ -64,7 +64,9 @@ export function generateQuarterlyReportPDF(data) {
     reportMeta = {}, generatedAt, provisional, signed, shared, individual, eligibleTotal = totalWorkingDays,
   } = data;
 
+  const mark = await pactapMark();
   const doc = new jsPDF({ unit: "pt", format: "a4", compress: true });
+  if (data.reportId) doc.setFileId(data.reportId);
   const pageW = doc.internal.pageSize.getWidth();
   const contentW = pageW - MARGIN.left - MARGIN.right;
   const stamp = generatedAt || new Date();
@@ -93,11 +95,11 @@ export function generateQuarterlyReportPDF(data) {
   if (rasterName) {
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
-    ctx.font = "40px sans-serif";
+    ctx.font = "40px Geist, sans-serif";
     canvas.width = Math.ceil(ctx.measureText(reportMeta.devName).width) + 10;
     canvas.height = 74;
-    ctx.font = "40px sans-serif";
-    ctx.fillStyle = "#24344e";
+    ctx.font = "40px Geist, sans-serif";
+    ctx.fillStyle = "#182d24";
     ctx.fillText(reportMeta.devName, 3, 49);
     nameWidth = Math.min(canvas.width / 4, contentW * 0.42);
     doc.addImage(canvas, "PNG", MARGIN.left, MARGIN.top + 19, nameWidth, 18.5);
@@ -120,18 +122,15 @@ export function generateQuarterlyReportPDF(data) {
   y = doc.lastAutoTable.finalY + 26;
 
   /* ---------- section: evaluation parameters ---------- */
-  y = sectionTitle(doc, provisional ? "Quarter Parameters and Completed Sprints" : "Evaluation Parameters", y);
+  y = sectionTitle(doc, provisional ? "Period Parameters and Completed Sprints" : "Evaluation Parameters", ensureSpace(doc, y, 172));
   const avail = summarizeAvailability({ quarterStart, quarterEnd, holidays, holidayNames, restrictedHolidayPool, sprints });
-  const holidayText = avail.companyHolidays.length
-    ? `${avail.companyHolidays.length} (${avail.companyHolidays.map(h => fmtDate(h.date)).join(", ")})`
-    : "None";
   const params = [
-    ["Quarter start", fmtDate(quarterStart), "Base score", `${quarterBase}`],
-    ["Quarter end", fmtDate(quarterEnd), "Daily capacity", `${dailyCapacity} hrs/day`],
+    ["Period start", fmtDate(quarterStart), "Base score", `${quarterBase}`],
+    ["Period end", fmtDate(quarterEnd), "Daily capacity", `${dailyCapacity} hrs/day`],
     ["Work week", "Mon-Fri (Sat/Sun excluded)", "Productive days", `${totalWorkingDays}`],
     ["Sprints evaluated", `${sprints.length}`, "Daily rate", n4(dailyRate)],
     ["Days used", `${summary.tw} / ${eligibleTotal}`, "Included base", n2(summary.tb)],
-    ["Eligible hours", `${(eligibleTotal * dailyCapacity).toFixed(0)} hrs`, provisional ? "Sprint holidays" : "Holidays", holidayText],
+    ["Eligible hours", `${(eligibleTotal * dailyCapacity).toFixed(0)} hrs`, provisional ? "Sprint holidays" : "Holidays", String(avail.companyHolidays.length)],
   ];
   keyValueTable(doc, y, contentW, params);
   y = doc.lastAutoTable.finalY + 26;
@@ -141,24 +140,29 @@ export function generateQuarterlyReportPDF(data) {
     y = ensureSpace(doc, y, 150);
     y = sectionTitle(doc, "Holidays & Availability", y);
 
-    const holidayLine = avail.companyHolidays.length
-      ? avail.companyHolidays.map(h => `${h.name ? h.name + " - " : ""}${fmtDate(h.date)}${h.weekend ? " (weekend, no impact)" : ""}`).join(",  ")
-      : "None in this period";
-    const rhLine = avail.restrictedHolidays.length
-      ? avail.restrictedHolidays.map(r => `${r.label ? r.label + " - " : ""}${fmtDate(r.date)}${r.sprintName ? ` (${r.sprintName})` : ""}`).join(",  ")
-      : "None availed";
     const dilutedHrs = avail.dilutedDays * (Number(dailyCapacity) || 0);
-
     keyValueTable(doc, y, contentW, [
-      ["Company holidays", holidayLine, "On weekend (no impact)", `${avail.weekendHolidays}`],
-      ["Restricted holidays", rhLine, "Annual entitlement", "1 / calendar year"],
+      ["Company holidays", String(avail.companyHolidays.length), "On weekend", String(avail.weekendHolidays)],
+      ["Restricted holidays", String(avail.restrictedHolidays.length), "Annual entitlement", "1 / calendar year"],
       ["Productive days lost", `${avail.dilutedDays} (~${dilutedHrs.toFixed(0)} hrs)`, "Basis", "Pro-rata to productive days"],
     ]);
-    y = doc.lastAutoTable.finalY + 10;
+    const calendar = [...avail.companyHolidays, ...avail.restrictedHolidays].sort((a, b) => a.date.localeCompare(b.date));
+    autoTable(doc, {
+      startY: ensureSpace(doc, doc.lastAutoTable.finalY + 8, 56),
+      margin: MARGIN, ...tableTheme(),
+      head: [["Date", "Holiday", "Type", "Impact"]],
+      body: rows(calendar.map(day => [
+        fmtDate(day.date), day.label || day.name || "Holiday",
+        day.sprintName ? "Restricted" : "Company",
+        day.weekend ? "Weekend, no impact" : day.sprintName || "1 working day",
+      ])),
+      columnStyles: { 0: { cellWidth: 94 }, 2: { cellWidth: 78 }, 3: { cellWidth: 150 } },
+    });
+    y = doc.lastAutoTable.finalY + 18;
 
     // Constructive framing: time away scales the target down, it is not a penalty.
     const note = avail.dilutedDays > 0
-      ? "Scoring is pro-rata to productive days. Company holidays and restricted holidays reduce the point pool proportionally and are not attributed to the developer; measured per-day performance is unaffected."
+      ? "Company and restricted holidays reduce the available working days. Scores are prorated to the remaining days."
       : "The recorded holidays fell on weekends, which are already non-working days, so they had no additional impact on productive days or the score.";
     doc.setFont("helvetica", "italic");
     doc.setFontSize(8.5);
@@ -174,7 +178,7 @@ export function generateQuarterlyReportPDF(data) {
   y = ensureSpace(doc, y, 252);
   y = sectionTitle(doc, "Weighting Model", y);
   y = paragraph(doc, [
-    "The daily rate is the quarter base divided by productive days. Each sprint receives that rate times its productive days in the quarter. Each parameter earns its allocation times the band multiplier.",
+    "The daily rate is the period base divided by productive days. Each sprint receives that rate times its productive days in the period. Each parameter earns its allocation times the band multiplier.",
     "Locked sprints retain the allocations and multipliers shown in Sprint Detail, even if the current weights below have changed.",
   ].join(" "), y, contentW) + 6;
   const w = config.weights;
@@ -206,13 +210,13 @@ export function generateQuarterlyReportPDF(data) {
 
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
-    doc.setTextColor(...NAVY);
+    doc.setTextColor(...FOREST);
     doc.text(clip(doc, r.name, contentW), MARGIN.left, y);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(...MUTED);
     doc.text(
-      clip(doc, `${fmtDate(s.startDate)} - ${fmtDate(s.endDate)}   |   ${s.locked ? "Locked" : "Open"}${r.leaks ? "   |   spans quarter boundary" : ""}`, contentW),
+      clip(doc, `${fmtDate(s.startDate)} - ${fmtDate(s.endDate)}   |   ${s.locked ? "Locked" : "Open"}${r.leaks ? "   |   spans period boundary" : ""}`, contentW),
       MARGIN.left, y + 13
     );
     y += 24;
@@ -244,11 +248,8 @@ export function generateQuarterlyReportPDF(data) {
         const lbl = (restrictedHolidayPool || []).find(e => e.date === s.restrictedHoliday);
         parts.push(`Restricted: ${(lbl && lbl.label) || "holiday"} ${fmtDate(s.restrictedHoliday)}`);
       }
-      const nwLines = doc.splitTextToSize(A(`Non-working days   ${parts.join("   |   ")}`), contentW);
-      doc.setTextColor(...NAVY);
-      doc.text(nwLines, MARGIN.left, y);
-      doc.setTextColor(...MUTED);
-      y += nwLines.length * 11 + 3;
+      y = paragraph(doc, "Non-working days   " + parts.join("   |   "), y, contentW) + 3;
+      y = ensureSpace(doc, y, 146);
     }
 
     autoTable(doc, {
@@ -270,7 +271,7 @@ export function generateQuarterlyReportPDF(data) {
         4: { halign: "right", cellWidth: 72, fontStyle: "bold" },
       },
     });
-    y = doc.lastAutoTable.finalY + 6;
+    y = ensureSpace(doc, doc.lastAutoTable.finalY + 6, 10);
 
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
@@ -280,7 +281,7 @@ export function generateQuarterlyReportPDF(data) {
     } else {
       doc.setTextColor(...MUTED);
       doc.text(
-        clip(doc, `Base ${n2(r.bp)} pts  (${r.wdInQuarter}${r.leaks ? " in-quarter" : ""} productive days x ${n4(r.wdInQuarter > 0 ? r.bp / r.wdInQuarter : dailyRate)})   |   Allotted ${n2(r.ah)} hrs`, contentW),
+        clip(doc, `Base ${n2(r.bp)} pts  (${r.wdInQuarter}${r.leaks ? " in-period" : ""} productive days x ${n4(r.wdInQuarter > 0 ? r.bp / r.wdInQuarter : dailyRate)})   |   Allotted ${n2(r.ah)} hrs`, contentW),
         MARGIN.left, y + 8
       );
     }
@@ -289,7 +290,7 @@ export function generateQuarterlyReportPDF(data) {
 
   /* ---------- header + footer on every page ---------- */
   const status = !signed ? "UNSIGNED" : shared ? "ADMIN SIGNED | Verify PDF in calculator" : "LOCAL ADMIN | Verify in original browser";
-  paintChrome(doc, { genLabel, meta, status, provisional });
+  paintChrome(doc, { genLabel, meta, status, provisional, mark });
 
   return { blob: doc.output("blob"), filename: reportFileName(sprints, meta.devName, stamp, provisional) };
 }
@@ -318,8 +319,7 @@ function keyValueTable(doc, y, contentW, body) {
 
 function sectionTitle(doc, text, y) {
   const w = doc.internal.pageSize.getWidth() - MARGIN.left - MARGIN.right;
-  // Short navy tick + uppercase letter-spaced label — restrained consulting-report style.
-  doc.setFillColor(...NAVY);
+  doc.setFillColor(...ACCENT);
   doc.rect(MARGIN.left, y - 7, 3, 11, "F");
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
@@ -332,23 +332,24 @@ function sectionTitle(doc, text, y) {
 }
 
 function tableTheme() {
-  // Borderless zebra table with a navy header — clean, restrained, no gridlines.
   return {
     theme: "plain",
+    rowPageBreak: "avoid",
+    showFoot: "lastPage",
     styles: {
       fontSize: 9.5,
       cellPadding: { top: 7, bottom: 7, left: 10, right: 10 },
       textColor: INK, valign: "middle",
     },
     headStyles: {
-      fillColor: NAVY, textColor: WHITE, fontStyle: "bold", fontSize: 8,
+      fillColor: FOREST, textColor: WHITE, fontStyle: "bold", fontSize: 8.5,
       halign: "left", cellPadding: { top: 8, bottom: 8, left: 10, right: 10 },
     },
     footStyles: {
-      fillColor: [237, 242, 249], textColor: INK, fontStyle: "bold",
+      fillColor: [228, 234, 228], textColor: INK, fontStyle: "bold",
       cellPadding: { top: 8, bottom: 8, left: 10, right: 10 },
     },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
+    alternateRowStyles: { fillColor: ALT },
   };
 }
 
@@ -389,15 +390,17 @@ function scoreCallout(doc, { summary, sprints, sprintResults }, scope, width) {
   doc.setFont("helvetica", "bold").setFontSize(31);
   const earnedWidth = Math.min(144, doc.getTextWidth(n2(ta)));
   doc.text(n2(ta), x, y + 69, { horizontalScale: earnedWidth / doc.getTextWidth(n2(ta)) });
-  doc.setFontSize(14).setTextColor(209, 224, 249);
-  doc.text(`/ ${n2(tb)}`, x + earnedWidth + 8, y + 69);
+  doc.setFontSize(14).setTextColor(226, 239, 230);
+  const target = `/ ${n2(tb)}`;
+  doc.text(target, x + earnedWidth + 8, y + 69, { horizontalScale: Math.min(1, (244 - earnedWidth) / doc.getTextWidth(target)) });
   const delta = ta - tb;
   const margin = tb <= 0 ? "No base allocated" : Math.abs(delta) < 0.005 ? "At base"
     : `${n2(Math.abs(delta))} points ${delta < 0 ? "below" : "above"} base`;
-  doc.setFontSize(11).setTextColor(...(delta < 0 ? [255, 196, 139] : [101, 235, 211]));
-  doc.text(margin, x, y + 90);
-  doc.setFont("helvetica", "normal").setFontSize(9.5).setTextColor(209, 224, 249);
-  doc.text(tb > 0 ? `${scope}  |  ${pct(100 * ta / tb)} of base` : scope, x, y + 111);
+  doc.setFontSize(11).setTextColor(...(delta < 0 ? [255, 196, 190] : [173, 245, 207]));
+  doc.text(margin, x, y + 90, { horizontalScale: Math.min(1, 252 / doc.getTextWidth(margin)) });
+  doc.setFont("helvetica", "normal").setFontSize(9.5).setTextColor(226, 239, 230);
+  const context = tb > 0 ? `${scope}  |  ${pct(100 * ta / tb)} of base` : scope;
+  doc.text(context, x, y + 111, { horizontalScale: Math.min(1, 252 / doc.getTextWidth(context)) });
 
   // Plot the actual base for each sprint, including uneven allocations.
   const values = sprintResults.flatMap(r => [r.bp, r.total]);
@@ -408,7 +411,7 @@ function scoreCallout(doc, { summary, sprints, sprintResults }, scope, width) {
   const step = 184 / Math.max(1, count - 1);
   const labelStep = Math.ceil(42 / step);
   const plotX = i => MARGIN.left + width - 131 + (i - (count - 1) / 2) * step;
-  doc.setDrawColor(140, 163, 191).setLineWidth(1).setLineDashPattern([3, 3], 0);
+  doc.setDrawColor(144, 183, 162).setLineWidth(1).setLineDashPattern([3, 3], 0);
   const base = sprintResults[0].bp;
   if (sprintResults.every(r => r.bp === base)) {
     const target = plotY(base);
@@ -426,7 +429,7 @@ function scoreCallout(doc, { summary, sprints, sprintResults }, scope, width) {
   doc.setLineDashPattern([], 0);
   sprintResults.forEach((r, i) => {
     const px = plotX(i), py = plotY(r.total);
-    const color = sprints[i].locked ? [125, 211, 252] : [255, 208, 138];
+    const color = sprints[i].locked ? [148, 222, 182] : [255, 208, 138];
     if (i) {
       const draft = !sprints[i].locked || !sprints[i - 1].locked;
       doc.setDrawColor(...color).setLineWidth(2.2).setLineDashPattern(draft ? [4, 3] : [], 0);
@@ -455,7 +458,8 @@ function sprintComparison(doc, { sprints, sprintResults, insights, summary }, wi
     const x = MARGIN.left + i * col;
     doc.setFont("helvetica", "normal").setFontSize(9.5).setTextColor(...MUTED).text(A(label), x, y);
     doc.setFont("helvetica", "bold").setFontSize(14).setTextColor(...tone(delta));
-    doc.text(`${difference(delta)} pts`, x, y + 20);
+    const value = `${difference(delta)} pts`;
+    doc.text(value, x, y + 20, { horizontalScale: Math.min(1, (col - 14) / doc.getTextWidth(value)) });
     doc.setFillColor(...RULE).roundedRect(x, y + 30, col - 14, 4, 2, 2, "F");
     const mid = x + (col - 14) / 2;
     doc.setFillColor(...tone(delta)).rect(mid, y + 30, (col - 14) * 0.46 * delta / peak, 4, "F");
@@ -500,7 +504,7 @@ function sprintComparison(doc, { sprints, sprintResults, insights, summary }, wi
       doc.setDrawColor(...INK).setLineWidth(1.5).line(zero + bp * unit, cy - 6, zero + bp * unit, cy + 6);
     },
   });
-  y = ensureSpace(doc, doc.lastAutoTable.finalY + 17, 94);
+  y = ensureSpace(doc, doc.lastAutoTable.finalY + 17, 122);
   y = paragraph(doc, insights.comparison, y, width * 0.82) + 10;
   doc.setDrawColor(...RULE).setLineWidth(1).line(MARGIN.left, y, MARGIN.left + width, y);
   heading(doc, "What to review", y + 20, 12);
@@ -509,7 +513,7 @@ function sprintComparison(doc, { sprints, sprintResults, insights, summary }, wi
 
 /* ---- Analytics charts (rendered off-screen to PNG, embedded in the report) ---- */
 const CHART_RENDER = 2;    // canvas pixels per PDF point (crisp on print)
-const CHART_FONT_SCALE = 1.6;
+const CHART_FONT_SCALE = 1.7;
 
 // Render a Chart.js config to a white-backed PNG data URL at (w x h) device pixels.
 function chartPng(config, w, h) {
@@ -524,9 +528,8 @@ function chartPng(config, w, h) {
     }],
   };
   const chart = new ChartJS(canvas, cfg);
-  const url = canvas.toDataURL("image/png", 1.0);
-  chart.destroy();
-  return url;
+  try { return canvas.toDataURL("image/png"); }
+  finally { chart.destroy(); }
 }
 
 function addAnalyticsPages(doc, { sprintResults, sprints, insights }, width, scope) {
@@ -553,23 +556,36 @@ function addAnalyticsPages(doc, { sprintResults, sprints, insights }, width, sco
   };
   const left = MARGIN.left;
   const right = left + half + 16;
-  doc.addPage();
-  heading(doc, "Score breakdown", MARGIN.top + 4);
-  paragraph(doc, scope, 123, width);
-  paragraph(doc, charts[0].config ? "The dashed base line shows the target for each sprint. Scores use each sprint's own allocation."
-    : "The score charts need activity that earns points.", 143, width);
-  panel(0, left, 163);
-  panel(1, right, 163);
-  panel(2, left, 438);
-  panel(3, right, 438);
-
-  doc.addPage();
-  heading(doc, "Hours and tickets", MARGIN.top + 4);
-  paragraph(doc, scope, 123, width);
-  paragraph(doc, "Hours include completed work and collaboration. Efficiency measures tickets marked closed as a share of tickets assigned.", 143, width * 0.8);
-  panel(4, left, 178, width);
-  panel(5, left, 451);
-  panel(6, right, 451);
+  const page = (title, note) => {
+    doc.addPage();
+    heading(doc, title, MARGIN.top + 4, 18);
+    paragraph(doc, scope, 125, width);
+    paragraph(doc, note, 143, width);
+  };
+  const extended = sprints.length > 12;
+  page("Score breakdown", charts[0].config ? "The dashed line shows each sprint's base score. Each sprint uses its own allocation."
+    : "The score charts need activity that earns points.");
+  if (extended) {
+    panel(0, left, 170, width);
+    panel(1, left, 456, width);
+    page("Performance by metric", "Strengths show average multipliers. Contribution shows how much each metric added to the score.");
+  } else {
+    panel(0, left, 170);
+    panel(1, right, 170);
+  }
+  const metricsY = extended ? 170 : 456;
+  panel(2, left, metricsY);
+  panel(3, right, metricsY);
+  if (extended) panel(4, left, 456, width);
+  page("Hours and tickets", "Used hours include collaboration. Efficiency is the percentage of assigned tickets marked closed.");
+  if (extended) {
+    panel(5, left, 170, width);
+    panel(6, left, 456, width);
+  } else {
+    panel(4, left, 170, width);
+    panel(5, left, 456);
+    panel(6, right, 456);
+  }
 }
 
 function addOutlook(doc, { insights, reportMeta, signed, shared, verificationUrl, verificationQr }, width) {
@@ -579,7 +595,7 @@ function addOutlook(doc, { insights, reportMeta, signed, shared, verificationUrl
   for (const [label, text] of [
     ["Growth", insights.growth],
     ["Consistency", insights.consistency],
-    ["Quarter estimate", insights.forecast],
+    ["Period estimate", insights.forecast],
     ["Points needed", insights.recovery],
     ["Data to check", insights.warnings.join("\n")],
     ["Manager observations", reportMeta?.observations],
@@ -590,21 +606,37 @@ function addOutlook(doc, { insights, reportMeta, signed, shared, verificationUrl
     heading(doc, label, y, 12);
     y = paragraph(doc, text.trim().replace(/\n{3,}/g, "\n\n"), y + 17, width) + 15;
   }
-  y = ensureSpace(doc, y, 80);
+  y = ensureSpace(doc, y, 110);
   doc.setDrawColor(...RULE).setLineWidth(1).line(MARGIN.left, y - 12, MARGIN.left + width, y - 12);
   heading(doc, "Report verification", y + 8, 12);
   const instructions = !signed ? "This report is unsigned. It has no Admin signature to verify."
-    : shared ? "Open the verifier and select the original PDF. Only a matching file fingerprint confirms the Admin signature."
+    : shared ? "Scan to confirm Admin issuance. Compare the printed ID with the result. To check this exact file, select it in the verifier."
     : "Select this PDF in the calculator's verifier in the original browser profile. The signature is stored locally.";
-  paragraph(doc, instructions, y + 26, width - 85);
+  paragraph(doc, instructions, y + 26, width - 110);
   if (shared && verificationUrl) {
-    if (verificationQr) doc.addImage(verificationQr, "PNG", MARGIN.left + width - 72, y - 3, 72, 72);
+    if (verificationQr) doc.addImage(verificationQr, "PNG", MARGIN.left + width - 96, y - 3, 96, 96);
+    doc.setFont("helvetica", "bold").setFontSize(10).setTextColor(...INK);
+    doc.text("Report ID " + doc.getFileId(), MARGIN.left, y + 62);
     doc.setTextColor(...ACCENT);
-    doc.textWithLink(clip(doc, verificationUrl, width - 85), MARGIN.left, y + 60, { url: verificationUrl });
+    doc.textWithLink("Verify this report online", MARGIN.left, y + 82, { url: verificationUrl });
   }
 }
 
-function paintChrome(doc, { genLabel, meta = {}, status, provisional }) {
+async function pactapMark() {
+  const image = new Image();
+  image.src = new URL("./pactap-mark.svg", import.meta.url).href;
+  try { await image.decode(); }
+  catch { throw new Error("The report logo could not load. Check your connection and retry the export."); }
+  const canvas = document.createElement("canvas");
+  canvas.width = 136;
+  canvas.height = 160;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("The browser could not draw this report. Close unused tabs and retry.");
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/png");
+}
+
+function paintChrome(doc, { genLabel, meta = {}, status, provisional, mark }) {
   const pages = doc.internal.getNumberOfPages();
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -613,12 +645,7 @@ function paintChrome(doc, { genLabel, meta = {}, status, provisional }) {
 
     /* header */
     const hy = 52;
-    doc.setFillColor(...ACCENT);
-    doc.roundedRect(MARGIN.left, hy - 16, 26, 26, 5, 5, "F");
-    doc.setTextColor(...WHITE);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(11);
-    doc.text("DE", MARGIN.left + 13, hy + 1, { align: "center" });
+    doc.addImage(mark, "PNG", MARGIN.left, hy - 17, 23.8, 28, "pactap");
 
     doc.setTextColor(...INK);
     doc.setFont("helvetica", "bold");
@@ -633,21 +660,23 @@ function paintChrome(doc, { genLabel, meta = {}, status, provisional }) {
       : meta.empId ? A(meta.empId) : "Developer Sprint Evaluation";
     doc.text(clip(doc, headerRight, pageW - MARGIN.left - MARGIN.right - 190), MARGIN.left + 36, hy + 8);
 
-    doc.setFontSize(8);
-    doc.setTextColor(...MUTED);
-    doc.text(`Generated ${A(genLabel)}`, pageW - MARGIN.right, hy - 3, { align: "right" });
+    doc.setFont("helvetica", "bold").setFontSize(8).setTextColor(...ACCENT);
+    doc.text("GENERATED", pageW - MARGIN.right, hy - 3, { align: "right", charSpace: 0.5 });
+    doc.setFont("helvetica", "normal").setTextColor(...MUTED);
+    doc.text(A(genLabel), pageW - MARGIN.right, hy + 8, { align: "right" });
 
     doc.setDrawColor(...RULE);
     doc.setLineWidth(0.8);
     doc.line(MARGIN.left, hy + 20, pageW - MARGIN.right, hy + 20);
 
     /* footer */
-    const fy = pageH - 27;
+    const fy = pageH - 34;
     doc.setDrawColor(...RULE);
     doc.line(MARGIN.left, fy - 10, pageW - MARGIN.right, fy - 10);
     doc.setFontSize(7.5);
     doc.setTextColor(...MUTED);
     doc.text(`Confidential | ${status}`, MARGIN.left, fy);
+    doc.text("Report ID " + doc.getFileId(), MARGIN.left, fy + 12);
     doc.text(`Page ${p} of ${pages}`, pageW / 2, fy, { align: "center" });
     doc.text(`Performance Evaluation Centre v${APP_VERSION}`, pageW - MARGIN.right, fy, { align: "right" });
   }

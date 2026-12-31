@@ -7,12 +7,23 @@ import { dayName, isISODate } from "./utils.js";
 import { normalizeEmpId, canonicalEmpId, isValidEmpId } from "./restrictedHolidays.js";
 import { checkFields } from "./configValidation.js";
 
+// Allow room for indented JSON and exported row metadata beyond the stored document.
+export async function readImportText(file) {
+  if (file.size > 8 * 1024 * 1024) throw new Error("Choose a JSON file up to 8 MiB.");
+  let text;
+  try { text = await file.text(); }
+  catch { throw new Error("Could not read this file. Check access and choose it again."); }
+  if (!text.trim()) throw new Error("The selected file is empty. Choose a JSON export or a completed sample.");
+  return text;
+}
+
 function calendarRows(json, type, key) {
   if (Array.isArray(json)) return json;
   if (!Array.isArray(json?.[key]) || (json.type !== undefined && json.type !== type)) {
     throw new Error(`Expected a ${type} file with a \`${key}\` array.`);
   }
   checkFields(json, ["type", "version", key], type);
+  if (json.version !== undefined && json.version !== 1) throw new Error("Unsupported file version. Download a fresh sample.");
   return json[key];
 }
 
@@ -31,18 +42,18 @@ export function exportCompanyHolidays(holidays = [], holidayNames = {}) {
 
 export function importCompanyHolidays(json) {
   const arr = calendarRows(json, "companyHolidays", "holidays");
-  const holidays = [];
+  const dates = new Set();
   const holidayNames = {};
   arr.forEach((e, i) => {
     const date = typeof e === "string" ? e : (e && e.date);
     if (!isISODate(date)) throw new Error(`Row ${i + 1}: date must be a real "YYYY-MM-DD".`);
     if (typeof e !== "string") checkFields(e, ["date", "day", "name"], `row ${i + 1}`);
-    if (!holidays.includes(date)) holidays.push(date);       // dedupe
+    if (e.name !== undefined && typeof e.name !== "string") throw new Error(`Row ${i + 1}: name must be a string.`);
+    dates.add(date);
     const name = e && typeof e.name === "string" ? e.name.trim() : "";
     if (name) holidayNames[date] = name;
   });
-  holidays.sort();
-  return { holidays, holidayNames };
+  return { holidays: [...dates].sort(), holidayNames };
 }
 
 /* ---------------- Restricted-holiday pool ---------------- */
@@ -150,7 +161,9 @@ export function importDeveloperUsage(json) {
     const date = e && e.date;
     if (!isISODate(date)) throw new Error(`Row ${i + 1}: date must be a real "YYYY-MM-DD".`);
     const year = date.slice(0, 4);
-    const name = (e.name || e.label || "");
+    checkFields(e, [...fields, "date", "day", "year", "name", "label", ...usageContext], `Row ${i + 1}`);
+    if (e.year !== undefined && e.year !== year && e.year !== Number(year)) throw new Error(`Row ${i + 1}: year must match the holiday date.`);
+    const name = e.name ?? e.label ?? "";
     if (typeof name !== "string") throw new Error(`Row ${i + 1}: name must be a string.`);
     const entry = { date, name: name.trim() };
     if (employeeId) entry.empId = employeeId;

@@ -27,7 +27,7 @@ Use HTTPS and send `Content-Type: application/json` for POST and PUT. Each confi
 | `POST /rh/release` | Admin | Releases the recorded date with `{ devKey, year, date }`. All three fields are required. |
 | `GET /developers`, `POST /developers` | Admin | List and maintain versioned profiles and resolve ID changes. |
 | `POST /archive` | Admin | List reports for a period, save, retrieve, approve, confirm and withdraw developer reports. |
-| `POST /reports/verify` | Public | Checks a fingerprint against the stored signature without creating a record. |
+| `POST /reports/verify` | Public | Accepts a lowercase SHA-256 fingerprint in `sha256`, a 32-character uppercase hex `reportId`, or both. Returns only `{verified: boolean}`. |
 
 ### Report signatures
 
@@ -35,7 +35,7 @@ Use HTTPS and send `Content-Type: application/json` for POST and PUT. Each confi
 
 Before issuance, send `POST /archive` with action `period`, developerId, developerRevision, quarterStart and quarterEnd. The response contains the archive revision and reports for those exact dates. Pass that revision as reviewedRevision on save. A concurrent change requires a fresh review. A changed report also requires expectedRevision and a reason. The Worker accepts existing 4.12 clients without reviewedRevision during rollout.
 
-Public verification accepts only a lowercase SHA-256 digest in `{ "sha256": "…" }` and returns a boolean `verified`. No PDF or employee data belongs on that route. The old registration route is closed. New issuance uses authenticated `POST /archive` with the save action, employee key and revision, structured snapshot, filename and base64 PDF. Identical retries fetch the original. Changes require comparing the previous version and submitting the expected archive revision and a reason. The browser checks the returned file before download. General user exports bypass the archive.
+Public verification returns only a boolean `verified`. A registered ID confirms issuance. An exact-file comparison requires its SHA-256 fingerprint. No PDF or employee data belongs on that route. The old registration route is closed. New issuance uses authenticated `POST /archive` with the save action, employee key and revision, structured snapshot, filename and base64 PDF. Identical retries fetch the original. Changes require comparing the previous version and submitting the expected archive revision and a reason. The browser checks the returned file before download. General user exports bypass the archive.
 
 The directory has a 1 MiB document limit. The Worker caps a PDF at 5 MiB, a snapshot at 256 KiB and the request at 7 MiB. Each person has a maximum of 500 reports, 8 MiB of snapshots including assembled results and a 512 KiB index budget on issuance. The decision index can grow to 1 MiB. The first limit reached stops issuance. Review usage before adoption, monitor capacity and plan a storage migration before reaching those limits. Files are private and have no automatic expiration.
 
@@ -99,7 +99,7 @@ The Worker checks the original date and the destination quota before saving the 
 
 Back up the complete object, including the ledger, directory, signing keys, signatures, files, snapshots and decision records. Rehearse recovery in isolation with synthetic records. Pause writes before restoration, reconcile intervening changes, then verify profile IDs, entitlement balances, stored file digests, approvals and public checks before resuming. A rollback to the previous Worker would allow fingerprint-only signing, so pause issuance during rollback.
 
-**Already using `SharedState`?** Keep the existing object and bindings. Deploy the Worker before publishing the frontend. Check that an unknown fingerprint returns `verified: false`, then use a synthetic Admin report to check signing and public verification. A changed copy should fail verification. No additional KV migration is needed. The steps below apply to a new installation or an upgrade from KV.
+**Already using `SharedState`?** Keep the existing object and bindings. Deploy the Worker before publishing the frontend. Confirm the authenticated `period` response includes `qrRegistration: true` before publishing the frontend. The new client requires that capability before issuing a shared PDF and includes a verification ID when archiving. Back up the `qr:` index with the detached signatures. Older archived originals retain their original IDs and links. Check that an unknown ID and an unknown fingerprint return `verified: false`, then use a synthetic Admin report to check signing and public verification. A changed copy should fail verification. No additional KV migration is needed. The steps below apply to a new installation or an upgrade from KV.
 
 Run Wrangler from `worker/` against the intended account and environment. For a new installation, create a dedicated KV namespace with `npx wrangler kv namespace create CONFIG`, set its ID in `wrangler.toml` and start at step 3. For an upgrade, keep the original `CONFIG` namespace.
 

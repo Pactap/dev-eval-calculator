@@ -15,7 +15,7 @@
 
 Enter one to three digits after the fixed Sprint prefix. Short entries are padded with zeros on Enter or when leaving the field. Duplicate numbers and sequences past 999 are rejected. Changing a later number affects only that row. Nicknames appear in the summary and report. Chart axes and holiday claims use the numbered sprint label.
 
-Sprint dates are controlled by the parent. A reversed range or missing grade blocks that sprint's lock and full report export. A missing grade earns zero Code Quality points until a current grade is selected. Locked scores stay frozen until the reviewer unlocks the sprint.
+The period lock fixes the sprint list. Unlock the period before adding or removing rows. Existing unlocked sprints stay editable. Sprint dates are controlled by the parent. A reversed range or missing grade blocks that sprint's lock and full report export. A missing grade earns zero Code Quality points until a current grade is selected. Locked scores stay frozen until the reviewer unlocks the sprint.
 
 Choose a declared restricted holiday on a productive day owned by the sprint. Clear it before moving that day outside the sprint. Removing the sprint releases a tracked entry. Local and shared changes require Admin access. During a write the affected controls are disabled, and a rejected write leaves the existing selection visible.
 
@@ -30,9 +30,11 @@ Open **Workspace → Reports**, choose the report type, then select **Export PDF
 
 The filename uses the included sprint numbers in report order and the generation date in India Standard Time, for example `Dev-Eval-Report-Sprints-001-006-2026-12-30.pdf`. A single sprint uses `Sprint-001`. The developer name is included when supplied. Provisional reports include `Provisional` in the filename and page headers.
 
-Review data warnings before export. Sign in as Admin to add optional observations and goals under **Manager feedback** after entering the Employee ID. Each field accepts 600 characters. Draft notes are per developer, period, scope and included sprints. Shared Admin exports retain the included notes. Shared Admin-signed PDFs include a QR code linking to the calculator’s `#verify` file picker. The QR contains no identity, score, fingerprint or passkey.
+Review data warnings before export. Sign in as Admin to add optional observations and goals under **Manager feedback** after entering the Employee ID. Each field accepts 600 characters. Draft notes are per developer, period, scope and included sprints. Shared Admin exports retain the included notes. Every new PDF carries a unique report ID. Scan a shared Admin PDF’s QR code to confirm registered issuance. Compare the displayed ID with the printed ID. Select the PDF to check the exact file against the scanned ID. Older codes still open the file verifier. The QR contains no identity, score, fingerprint or passkey.
 
-Anyone can export unsigned reports. The shared Admin export dialog lists existing originals for the selected developer and dates. Changes to the archive during review require a fresh comparison. Shared Admin selects a developer and archives each signed PDF. Use **Report history** to retrieve originals, review versions and confirm one complete source for a period. **Verify PDF** checks the detached signature using only the fingerprint. Local-only signatures require the original browser profile.
+Anyone can export unsigned reports. Admins who are already signed in can review and confirm the export without entering the passkey again. The shared Admin export dialog lists existing originals for the selected developer and dates. Changes to the archive during review require a fresh comparison. Shared Admin selects a developer and archives each signed PDF. Use **Report history** to retrieve originals, review versions and confirm one complete source for a period. **Verify PDF** checks the detached signature using the fingerprint and, after scanning, the report ID.
+
+**Long evaluations** accept up to 1,096 inclusive days. Ranges over 92 days use a multi-quarter label. Save a full Admin report with open sprints before closing the tab. In **Report archive**, choose the developer and **Resume** on the saved version to restore open work, locked sprints and feedback. A provisional report only saves its included sprints. Review changed rules, employment dates and recorded leave before locking again. A saved draft does not count as an official result. Local-only signatures require the original browser profile.
 
 ## Analytics
 

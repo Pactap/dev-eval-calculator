@@ -64,9 +64,14 @@ export function upgradeBands(key, bands) {
     return { ...b, ...current, multiplier: b.multiplier };
   });
   // A moved threshold must still meet every neighbour that shared it.
-  if (key === "efficiencyBands" && bands.some((b, i) =>
-    bands.some((other, j) => b.max === other.min && upgraded[i].max !== upgraded[j].min)
-  )) return bands;
+  if (key === "efficiencyBands") {
+    const upper = new Map();
+    for (const [i, b] of bands.entries()) {
+      const prev = upper.get(b.max);
+      upper.set(b.max, prev === undefined || prev === upgraded[i].max ? upgraded[i].max : null);
+    }
+    if (bands.some((b, i) => upper.has(b.min) && upper.get(b.min) !== upgraded[i].min)) return bands;
+  }
   return upgraded;
 }
 

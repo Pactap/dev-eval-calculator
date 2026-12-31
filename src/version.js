@@ -1,9 +1,21 @@
 // Single source of truth for the app version and its history.
 // Bump APP_VERSION and prepend a CHANGELOG entry on every release
 // (semantic versioning: MAJOR.MINOR.PATCH).
-export const APP_VERSION = "4.13.0";
+export const APP_VERSION = "4.14.0";
 
 export const CHANGELOG = [
+  {
+    version: "4.14.0",
+    date: "2026-12-31",
+    title: "Direct verification and multi-quarter reports",
+    type: "minor",
+    changes: [
+      "Verify shared Admin issuance directly from a QR code. Compare the original PDF with its registered fingerprint to check the exact file.",
+      "Resume multi-quarter evaluations of up to 1,096 days and review open sprints before export.",
+      "Keep the sprint list fixed while a period is locked. Reuse an active Admin session after confirming the export.",
+      "Apply Pactap styling to the calculator and reports. Improve Admin validation, notifications, failed-save recovery and General user downloads.",
+    ],
+  },
   {
     version: "4.13.0",
     date: "2026-12-31",

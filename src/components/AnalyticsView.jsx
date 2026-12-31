@@ -20,6 +20,14 @@ ChartJS.register(
 function ChartCanvas({ config, title, caption }) {
   const ref = useRef(null);
   useEffect(() => {
+    const font = { family: getComputedStyle(ref.current).fontFamily, size: 12 };
+    const { plugins, scales } = config.options;
+    if (plugins.legend?.labels) plugins.legend.labels.font = font;
+    for (const axis of Object.values(scales || {})) {
+      for (const part of [axis.ticks, axis.title, axis.pointLabels]) {
+        if (part) part.font = font;
+      }
+    }
     const chart = new ChartJS(ref.current, config);
     return () => chart.destroy();
   }, [config]);

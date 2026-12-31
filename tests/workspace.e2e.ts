@@ -21,8 +21,15 @@ test("one day scores fractional hours and exact ticket band edges", async ({ app
   await app.open("/");
   const start = screen.getByLabel("Evaluation Start Date *");
   await start.fill("2026-06-01");
-  await screen.getByLabel("Evaluation End Date *").fill("2026-06-01");
-  await screen.getByLabel("Financial quarter *").selectOption({ index: 1 });
+  const quarter = screen.getByLabel("Financial quarter *");
+  await quarter.selectOption({ index: 1 });
+  const original = await quarter.inputValue();
+  const end = screen.getByLabel("Evaluation End Date *");
+  await end.fill("2026-12-31");
+  await expect(quarter).toHaveValue("Multi-quarter");
+  await screen.getByLabel("Employee ID *").fill("TEST101");
+  await end.fill("2026-06-01");
+  await expect(quarter).toHaveValue(original);
   await screen.getByRole("button", "Lock").first().tap();
   const ticketLabels = browser.locator(".metric__input-field .label");
   await expect(ticketLabels.nth(2)).toContainText(/tickets assigned/i);
@@ -63,6 +70,17 @@ test("numbered drafts retain nicknames through renumbering, locking and PDF expo
   await screen.getByLabel("Evaluation Start Date *").fill("2026-06-01");
   await screen.getByLabel("Financial quarter *").selectOption({ index: 1 });
   await screen.getByRole("button", "Lock").first().tap();
+  await expect(numbers).toHaveCount(6);
+  const add = screen.getByRole("button", "Add sprint");
+  await expect(add).toBeDisabled();
+  await expect(screen.getByRole("button", "Remove")).toHaveCount(0);
+  await screen.getByRole("button", "Unlock", { exact: true }).first().tap();
+  await expect(add).toBeEnabled();
+  await add.tap();
+  await expect(numbers).toHaveCount(7);
+  await screen.getByRole("button", "Remove").last().tap();
+  await screen.getByRole("button", "Lock", { exact: true }).first().tap();
+  await expect(add).toBeDisabled();
   await expect(numbers).toHaveCount(6);
   await expect(numbers.last()).toHaveValue("012");
   await browser.locator(".sprint-card__nickname").last().fill("Release");
@@ -185,6 +203,34 @@ test("numeric string thresholds and custom zero-closed label survive reload", as
   await browser.locator("article input[type=number]").first().fill("1.8");
   await expect(browser.locator(".score-table")).toContainText("30-40");
   await expect(browser.locator(".score-table")).toContainText("No closures");
+});
+
+test("General user export collects a missing employee ID without requiring Admin access", async ({ app, browser, screen }) => {
+  await app.open("/");
+  await screen.getByLabel("Evaluation Start Date *").fill("2026-06-01");
+  const end = screen.getByLabel("Evaluation End Date *");
+  await end.fill("9999-12-31");
+  await expect(browser.locator(".quarter-config")).toContainText("1,096");
+  await end.fill("2026-06-05");
+  await screen.getByLabel("Financial quarter *").selectOption({ index: 1 });
+  await screen.getByRole("button", "Lock").first().tap();
+  await screen.getByRole("button", "Reports").tap();
+  await screen.getByLabel("Tickets Assigned").first().fill("2.5");
+  await expect(screen.getByRole("button", "Export PDF")).toBeDisabled();
+  await expect(browser.locator("#reports")).toContainText("whole ticket counts");
+  await screen.getByLabel("Tickets Assigned").first().fill("2");
+  await screen.getByRole("button", "Export PDF").tap();
+  const download = screen.getByRole("button", "General user");
+  await expect(download).toBeDisabled();
+  await expect(screen.getByRole("button", "Admin", { exact: true })).toBeDisabled();
+  await browser.locator(".export-dialog__employee input").fill("EMP333");
+  await expect(screen.getByRole("button", "Admin", { exact: true })).toBeEnabled();
+  const file = await browser.waitForDownload(() => download.tap(), { timeout: 45000 });
+  const text = pdfText(file.absolutePath);
+  expect(text).toContain("EMP333");
+  expect(text).toContain("UNSIGNED");
+  expect(text).not.toContain("ADMIN SIGNED");
+  await expect(browser.locator(".toaster")).toContainText("No copy was archived");
 });
 
 test("downloaded PDF includes only company holidays in the evaluation", async ({ app, screen, browser }) => {

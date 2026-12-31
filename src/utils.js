@@ -54,6 +54,12 @@ export function isISODate(value) {
   return date !== null && toISO(date) === value;
 }
 
+// Bound date iteration while a year is still being typed, including on imported plans.
+export function validPeriod(start, end, maxDays = 1096) {
+  return isISODate(start) && isISODate(end) && end >= start &&
+    Date.parse(end) - Date.parse(start) < maxDays * 86400000;
+}
+
 /**
  * Count Saturdays + Sundays between two ISO date strings (inclusive). Used to show
  * the weekend portion of a sprint's non-working days.
@@ -61,7 +67,7 @@ export function isISODate(value) {
 export function countWeekends(startStr, endStr) {
   const s = parseLocalDate(startStr);
   const e = parseLocalDate(endStr);
-  if (!s || !e || s > e) return 0;
+  if (!validPeriod(startStr, endStr)) return 0;
   let n = 0;
   const d = new Date(s);
   while (d <= e) {
@@ -89,7 +95,7 @@ export function isWeekend(str) {
  * @param {string[]} holidays - array of "YYYY-MM-DD" strings.
  */
 export function countWorkingDays(startStr, endStr, holidays = []) {
-  if (!startStr || !endStr) return 0;
+  if (!validPeriod(startStr, endStr)) return 0;
   const s = parseLocalDate(startStr);
   const e = parseLocalDate(endStr);
   if (!s || !e || isNaN(s) || isNaN(e) || s > e) return 0;
@@ -121,12 +127,18 @@ export function countWorkingDaysInWindow(sprintStart, sprintEnd, quarterStart, q
 }
 
 export function downloadBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  let url;
+  try {
+    url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+  } catch {
+    throw new Error("Could not start the download. Check browser download permissions and retry.");
+  } finally {
+    if (url) setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 export const istDate = stamp => stamp.toLocaleDateString("sv-SE", { timeZone: "Asia/Kolkata" });
@@ -170,7 +182,7 @@ export function renumberSprints(sprints, index, number) {
 export function generateSprintPeriods(startStr, endStr, lengthDays = 14) {
   const start = parseLocalDate(startStr);
   const end = parseLocalDate(endStr);
-  if (!start || !end || start > end || lengthDays < 1) return [];
+  if (!validPeriod(startStr, endStr) || !Number.isSafeInteger(lengthDays) || lengthDays < 1) return [];
   const periods = [];
   const cursor = new Date(start);
   let n = 1;

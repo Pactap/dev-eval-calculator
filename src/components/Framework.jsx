@@ -37,7 +37,7 @@ export function Framework() {
   const WORKFLOW = [
     ["Set the evaluation period", "Choose a financial quarter and enter the start date. The suggested end is 84 days later. Edit either date before locking. The dates determine scoring, and the quarter label identifies the report."],
     ["Check capacity and time off", "The defaults are 90 points and 6 hours per productive day. Review the calendar totals under Active rules."],
-    ["Lock the period", "Locking creates drafts every 14 days if there is just one open sprint with the default grade and no dates or work. You can set its number and nickname first. Unlocking keeps existing entries."],
+    ["Lock the period", "Locking creates drafts every 14 days if there is just one open sprint with the default grade and no dates or work. You can set its number and nickname first. Unlock the period to add or remove sprints. Unlocking keeps existing entries."],
     ["Number the sprints", "Start at Sprint 001 or enter one to three digits in the first card. Entering 7 gives Sprint 007, Sprint 008 and so on. Locked numbers stay fixed. Edit later numbers individually. Optional nicknames appear in the summary and PDF. Chart labels use sprint numbers."],
     ["Record the developer and work", "Enter Employee ID before recording time off. Enter hours, a grade and ticket counts for each sprint. Fill in Tickets Assigned before Tickets Marked Closed. Efficiency and Issue Persistence share the closed count."],
     ["Lock each reviewed sprint", "Locking freezes the days and score at the current settings. Unlocking recalculates them under the active rules."],
@@ -45,8 +45,8 @@ export function Framework() {
     ["Review the results", "Check the included base and score, then the seven charts. Growth compares the two most recent completed sprints as percentages of their bases. Consistency shows the range. The estimate applies the completed score-to-base ratio to the quarter base. Only completed sprints count towards the points still needed."],
     ["Add feedback", "Under Reports, review warnings and add optional observations and goals for the selected employee and report type. Notes clear on reload."],
     ["Sign and verify", configApiEnabled
-      ? "At export, choose General user for an unsigned copy or Admin to enter your passkey. Shared Admin exports save the signed file, scores and feedback to the selected developer’s private history. To verify a PDF, scan its QR code or choose Verify PDF. Verification sends only the file’s SHA-256 fingerprint."
-      : "At export, choose General user for an unsigned copy or Admin to sign with your local passphrase. Verify PDF checks the signature only in this browser profile on this site. Clearing site data removes local signatures."],
+      ? "At export, choose General user for an unsigned copy or Admin to review and sign. Enter your passkey only if signed out. Shared Admin exports save the signed file, scores and feedback to the selected developer’s private history. Scan the QR to confirm issuance. Choose the PDF to verify its contents. Verification sends only the scanned ID and the file fingerprint when provided."
+      : "At export, choose General user for an unsigned copy or Admin to review and sign. Enter your local passphrase only if signed out. Verify PDF checks the signature only in this browser profile on this site. Clearing site data removes local signatures."],
   ];
 
   // Worked examples are computed against the *live* config so the multipliers and

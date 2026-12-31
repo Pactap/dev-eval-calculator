@@ -1,13 +1,13 @@
 # Performance Evaluation Centre
 
-Version 4.13.0 calculates a developer's quarterly score in the browser from sprint hours, ticket counts and a team lead's code quality grade. Use **Workspace** for data entry and PDF export, **Analytics** to review trends, **Admin sign in** for the management console, and **Framework** for worked examples using the active configuration.
+Version 4.14.0 calculates a developer’s evaluation score in the browser from sprint hours, ticket counts and a team lead's code quality grade. Use **Workspace** for data entry and PDF export, **Analytics** to review trends, **Admin sign in** for the management console, and **Framework** for worked examples using the active configuration.
 
 **Export before reloading.** Unexported work lives in memory. The optional shared Worker stores rules, holiday records, the private developer directory and shared Admin reports. See [Configuration and privacy](#configuration-and-privacy).
 
 ## Evaluate a developer
 
 1. In Workspace, select the financial quarter and enter the evaluation start date. The label identifies the report. The dates drive the math. The suggested end is 84 days after the start and stays editable.
-2. Set the base score (default 90) and daily capacity (default 6 hours). Lock the period to create six fortnightly drafts for the suggested dates. You can set the first sprint number and nickname before locking. Existing dates, work or additional rows prevent automatic generation.
+2. Set the base score (default 90) and daily capacity (default 6 hours). Lock the period to create six fortnightly drafts for the suggested dates. You can set the first sprint number and nickname before locking. Existing dates, work or additional rows prevent automatic generation. Unlock the evaluation period before adding or removing sprints.
 3. Shared Admin selects a directory entry. For manual reports enter the employee ID and optionally the full name and joining date. Each sprint takes completed and collaboration hours, a grade, tickets assigned, tickets marked closed and tickets reopened.
 4. Sprint numbers start at **001**. Enter one to three digits in the first row to renumber the open rows in sequence, skipping numbers reserved by locked sprints. Later rows can be edited individually. Nicknames are optional. New rows continue from the last number and skip numbers in use. Lock a sprint to freeze its calculated result for this session. Unlock it to recalculate under the current rules.
 5. Check the quarterly summary and Analytics charts. Enter the Employee ID and wait for any holiday changes to finish before exporting.
@@ -20,7 +20,7 @@ The preview, Analytics and PDF use the same selected sprints. Compare earned poi
 
 Growth compares the two most recently completed sprints as percentages of their own bases. Consistency shows the range. The estimate applies the completed score-to-base ratio to the quarter base. Points still needed are measured from the completed score. Neither calculation awards any points.
 
-**Manager feedback** adds optional observations and goals to the PDF. Draft notes stay in this tab and are scoped to the person, period, coverage and report type. Shared Admin exports archive the included feedback. Shared Admin-signed exports include a QR code that opens the verifier. Select the original PDF there to check it.
+**Manager feedback** adds optional observations and goals to the PDF. Draft notes stay in this tab and are scoped to the person, period, coverage and report type. Shared Admin exports archive the included feedback. Every new PDF carries a unique report ID. Scan a shared Admin PDF’s QR code to confirm registered issuance. Compare the displayed ID with the printed ID. Select the PDF to check the exact file against the scanned ID. Older codes still open the file verifier.
 
 - **Full evaluation** covers the whole evaluation, including open sprints. Resolve reversed dates and missing grades first. The period and at least one sprint must have productive days.
 - **Provisional** works before quarter end. It includes every locked sprint with productive days that falls entirely within the evaluation period and ended before today in India. At least one must qualify. Unlock and re-lock any sprint with a partial or zero base after correcting the period. The report uses those frozen results for totals and charts.
@@ -36,7 +36,7 @@ Growth compares the two most recently completed sprints as percentages of their 
 
 Check that shared settings have synced before you choose **Sign out**. Unsynced settings are discarded at sign-out. The public workspace is restored. Unexported Admin edits are temporary and downloads remain on disk. The directory and archive require a shared Worker connection. Standalone local signing remains limited to that browser.
 
-At **Export PDF**, choose **General user** for an unsigned download without archive storage. Choose **Admin** to enter the passkey for this export, confirm the person and select **Save and download**. This also unlocks Admin for the current tab. Sign out when finished. Anyone can select **Workspace → Reports → Verify PDF** and choose the original file. The signature is stored separately, so use the calculator for verification. Shared verification sends only a SHA-256 fingerprint. Shared Admin export saves the original file, feedback and evaluation data in private Cloudflare storage. Local signatures can only be checked in the original browser profile on the same site. See [Security](SECURITY.md) for limits.
+At **Export PDF**, choose **General user** for an unsigned download without archive storage. Choose **Admin**, sign in if needed, review the developer and archive notice, then select **Save and download**. An active Admin session needs no second passkey prompt. This also unlocks Admin for the current tab. Sign out when finished. Anyone can select **Workspace → Reports → Verify PDF** and choose the original file. The signature is stored separately, so use the calculator for verification. Shared verification sends only the report ID, the SHA-256 fingerprint or both. Shared Admin export saves the original file, feedback and evaluation data in private Cloudflare storage. Local signatures can only be checked in the original browser profile on the same site. See [Security](SECURITY.md) for limits.
 
 ## Scoring at a glance
 

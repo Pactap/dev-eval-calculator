@@ -5,8 +5,8 @@ import { isPositiveNumber } from "../scoring.js";
 const QUARTER_OPTIONS = fyQuarterOptions(2026, 6); // FY2026-27 → FY2031-32
 
 export function QuarterConfig({
-  quarterStart, quarterEnd, quarterBase, dailyCapacity, quarterLabel, scoringError,
-  quarterLocked, totalWorkingDays, dailyRate, sprintCount,
+  quarterStart, quarterEnd, quarterBase, dailyCapacity, quarterLabel, extended, scoringError,
+  quarterLocked, rhBusy, totalWorkingDays, dailyRate, sprintCount,
   holidays = [], attempted,
   onChangeStart, onChangeEnd, onChangeBase, onChangeCapacity, onChangeQuarterLabel, onInvalidAttempt, onToggleLock,
 }) {
@@ -31,7 +31,7 @@ export function QuarterConfig({
   if (quarterStart && quarterEnd && quarterStart > quarterEnd) {
     issues.push("Evaluation start date is after the end date.");
   }
-  if (quarterStart && quarterEnd && quarterStart <= quarterEnd && totalWorkingDays === 0) {
+  if (quarterStart && quarterEnd && quarterStart <= quarterEnd && !scoringError && totalWorkingDays === 0) {
     issues.push("No productive days in this range (all weekends/holidays).");
   }
 
@@ -44,6 +44,7 @@ export function QuarterConfig({
         </div>
         <button
           className={`btn${quarterLocked ? " btn--primary" : ""}`}
+          disabled={rhBusy}
           onClick={() => {
             if (quarterLocked) { onToggleLock(); return; }
             if (!canLock) { onInvalidAttempt?.(); return; } // reveal missing required fields
@@ -60,11 +61,12 @@ export function QuarterConfig({
           <select
             id="quarterLabel" required
             value={quarterLabel || ""}
-            disabled={quarterLocked}
+            disabled={quarterLocked || extended}
             className={`input${lockedCls}${invCls("quarter", !quarterLabel)}`}
             onBlur={() => touch("quarter")}
             onChange={e => { touch("quarter"); onChangeQuarterLabel(e.target.value); }}
           >
+            {extended && <option value="Multi-quarter">Multi-quarter</option>}
             <option value="">Select quarter…</option>
             {QUARTER_OPTIONS.map(q => <option key={q} value={q}>{q}</option>)}
           </select>

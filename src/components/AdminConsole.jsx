@@ -1,3 +1,5 @@
+import pactap from "../pactap.svg";
+import mark from "../pactap-mark.svg";
 import { lazy, Suspense } from "react";
 import { useConfig } from "../configStore.jsx";
 import { Boundary } from "../ErrorBoundary.jsx";
@@ -32,18 +34,18 @@ export function AdminConsole({ page, directory, developer, onResume, onDownload,
 
   return <div className="admin-shell">
     <aside className="admin-rail">
-      <div className="admin-wordmark"><span className="brand__mark">DE</span>Admin console</div>
+      <div className="admin-wordmark"><picture className="pactap-logo"><source media="(max-width: 1279px)" srcSet={mark} /><img src={pactap} alt="Pactap" /></picture><span>Admin console</span></div>
       <nav className="admin-nav" aria-label="Administration">
         {pages.map(([key, name, path]) => (
-          <a key={key} href={"#admin/" + key} aria-current={key === current ? "page" : undefined}
+          <a key={key} title={name} aria-label={name} href={"#admin/" + key} aria-current={key === current ? "page" : undefined}
             onClick={key === "reports" ? onCloseHistory : undefined}>
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
-            {name}
+            <span>{name}</span>
           </a>
         ))}
       </nav>
-      <a className="admin-return" href="#workspace"><span aria-hidden="true">←</span> Back to calculator</a>
+      <a className="admin-return" aria-label="Back to calculator" title="Back to calculator" href="#workspace"><span aria-hidden="true">←</span><span>Back to calculator</span></a>
     </aside>
     <main className="admin-main">
       <header className="admin-heading">

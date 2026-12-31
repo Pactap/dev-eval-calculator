@@ -122,6 +122,24 @@ test("PUT with correct key but invalid JSON is 400", async () => {
   assert.equal(r.status, 400);
 });
 
+test("new scoring settings follow the UI checks and legacy settings remain repairable", async () => {
+  const env = mkEnv();
+  const legacy = { weights: { ph: 0.7 } };
+  env.CONFIG.store.scoring = JSON.stringify(legacy);
+  const date = "2026-06-01";
+  for (const config of [
+    legacy, { holidays: [date], restrictedHolidayPool: [{ date }] },
+    { codeQualityOptions: [{ label: "Good", multiplier: 1 }, { label: " good ", multiplier: 1 }] },
+    { efficiencyBands: [{ label: "Invalid", min: 5, max: 2, multiplier: 1 }] },
+  ]) {
+    assert.equal((await worker.fetch(reqTo("/config", "PUT", config, KEY), env)).status, 400);
+  }
+  const current = await worker.fetch(req("GET"), env);
+  assert.equal(current.headers.get("ETag"), '"0"');
+  assert.deepEqual(await current.json(), legacy);
+  assert.equal((await worker.fetch(reqTo("/config", "PUT", { weights: { ph: "0.4" } }, KEY), env)).status, 200);
+});
+
 test("OPTIONS preflight carries CORS headers", async () => {
   const r = await worker.fetch(req("OPTIONS"), mkEnv());
   assert.equal(r.headers.get("Access-Control-Allow-Methods"), "GET, PUT, POST, OPTIONS");

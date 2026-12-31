@@ -6,23 +6,25 @@ import {
   strengthAverages, utilizationSeries, throughputSeries,
   validResults, hasAchieved, hasActivity, hasHours, hasTickets,
 } from "./analytics.js";
-import { sprintLabel } from "./utils.js";
+import { sprintDigits, sprintLabel } from "./utils.js";
+
+const font = size => ({ size, family: "Geist, system-ui, sans-serif" });
 
 export const PARAM = {
-  ph: { label: "Planned Hours", l: "#2563eb", d: "#60a5fa" },
+  ph: { label: "Planned Hours", l: "#246d4d", d: "#60a5fa" },
   cq: { label: "Code Quality", l: "#7c3aed", d: "#a78bfa" },
-  eff: { label: "Efficiency", l: "#0d9488", d: "#2dd4bf" },
+  eff: { label: "Efficiency", l: "#2563a6", d: "#2dd4bf" },
   ip: { label: "Issue persistence", l: "#d97706", d: "#fbbf24" },
 };
 export const col = (k, dark) => (dark ? PARAM[k].d : PARAM[k].l);
 
 function themeColors(dark) {
   return {
-    tick: dark ? "#cbd5e1" : "#364761",
-    grid: dark ? "rgba(148,163,184,0.12)" : "rgba(15,23,42,0.07)",
-    base: dark ? "#94a3b8" : "#475569",
-    tip: dark ? "#111827" : "#0f172a",
-    angle: dark ? "rgba(148,163,184,0.18)" : "rgba(15,23,42,0.10)",
+    tick: dark ? "#cbd5e1" : "#354f42",
+    grid: dark ? "rgba(148,163,184,0.12)" : "rgba(24,45,36,0.10)",
+    base: dark ? "#94a3b8" : "#57655d",
+    tip: dark ? "#111827" : "#182d24",
+    angle: dark ? "rgba(148,163,184,0.18)" : "rgba(24,45,36,0.14)",
   };
 }
 
@@ -37,7 +39,7 @@ function baseOpts(dark, { legend = true, animate = true, scale = 1 } = {}) {
     animation: animate ? undefined : false,
     interaction: { mode: "index", intersect: false },
     plugins: {
-      legend: { display: legend, position: "bottom", labels: { color: c.tick, font: { size: fs(11) }, boxWidth: fs(9), boxHeight: fs(9), usePointStyle: true, padding: fs(11) } },
+      legend: { display: legend, position: "bottom", labels: { color: c.tick, font: font(fs(11)), boxWidth: fs(9), boxHeight: fs(9), usePointStyle: true, padding: fs(11) } },
       tooltip: {
         backgroundColor: c.tip, titleColor: "#fff",
         bodyColor: dark ? "#d1d5db" : "#e2e8f0", padding: 10,
@@ -45,13 +47,13 @@ function baseOpts(dark, { legend = true, animate = true, scale = 1 } = {}) {
       },
     },
     scales: {
-      x: { ticks: { color: c.tick, font: { size: fs(10) }, maxRotation: 0, autoSkipPadding: 5 }, grid: { display: false }, border: { color: c.grid } },
-      y: { beginAtZero: true, ticks: { maxTicksLimit: 6, color: c.tick, font: { size: fs(10) } }, grid: { color: c.grid }, border: { display: false } },
+      x: { ticks: { color: c.tick, font: font(fs(10)), maxRotation: 0, autoSkipPadding: fs(6) }, grid: { display: false }, border: { color: c.grid } },
+      y: { beginAtZero: true, ticks: { maxTicksLimit: 6, color: c.tick, font: font(fs(10)) }, grid: { color: c.grid }, border: { display: false } },
     },
   };
 }
 const yTitle = (opts, text, dark, scale = 1) => {
-  opts.scales.y.title = { display: true, text, color: themeColors(dark).tick, font: { size: Math.round(10 * scale) } };
+  opts.scales.y.title = { display: true, text, color: themeColors(dark).tick, font: font(Math.round(10 * scale)) };
   return opts;
 };
 
@@ -119,7 +121,7 @@ export function strengthsConfig(results, dark, opts = {}) {
     options: {
       responsive: true, maintainAspectRatio: false, animation: opts.animate === false ? false : undefined,
       plugins: { legend: { display: false }, tooltip: { backgroundColor: c.tip, titleColor: "#fff", bodyColor: dark ? "#d1d5db" : "#e2e8f0", padding: 10 } },
-      scales: { r: { suggestedMin: 0, angleLines: { color: c.angle }, grid: { color: c.angle }, pointLabels: { color: c.tick, font: { size: Math.round(10 * s) } }, ticks: { maxTicksLimit: 5, color: c.tick, backdropColor: "transparent", font: { size: Math.round(9 * s) } } } },
+      scales: { r: { suggestedMin: 0, angleLines: { color: c.angle }, grid: { color: c.angle }, pointLabels: { color: c.tick, font: font(Math.round(10 * s)) }, ticks: { maxTicksLimit: 5, color: c.tick, backdropColor: "transparent", font: font(Math.round(9 * s)) } } },
     },
   };
 }
@@ -144,12 +146,12 @@ export function contributionConfig(results, dark, opts = {}) {
     type: "doughnut",
     data: { labels, datasets: [{
       data, backgroundColor,
-      borderColor: dark ? "#0f172a" : "#ffffff", borderWidth: 2,
+      borderColor: dark ? "#182d24" : "#ffffff", borderWidth: 2,
     }] },
     options: {
       responsive: true, maintainAspectRatio: false, cutout: "58%", animation: opts.animate === false ? false : undefined,
       plugins: {
-        legend: { position: "bottom", labels: { color: c.tick, font: { size: Math.round(11 * (opts.scale || 1)) }, boxWidth: Math.round(12 * (opts.scale || 1)), usePointStyle: true, padding: 12 } },
+        legend: { position: "bottom", labels: { color: c.tick, font: font(Math.round(11 * (opts.scale || 1))), boxWidth: Math.round(12 * (opts.scale || 1)), usePointStyle: true, padding: 12 } },
         tooltip: { backgroundColor: c.tip, titleColor: "#fff", bodyColor: dark ? "#d1d5db" : "#e2e8f0", padding: 10, callbacks: { label: ctx => `${ctx.label}: ${Number(ctx.raw).toFixed(2)} pts` } },
       },
     },
@@ -185,7 +187,8 @@ export function throughputConfig(results, dark, opts = {}) {
 export function reportCharts(sprintResults, sprints, dark, opts) {
   const results = validResults(sprintResults.map((result, i) => {
     const sprint = sprints[i];
-    const name = sprintLabel({ number: sprint.number ?? i + 1 });
+    const number = sprint.number ?? i + 1;
+    const name = sprints.length > 12 ? sprintDigits(number) : sprintLabel({ number });
     const open = !sprint.locked;
     return { ...result, open, name: open ? [name, "Open"] : name };
   }));

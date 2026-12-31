@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useConfig } from "../configStore.jsx";
 import { hasLocalPasskey } from "../localPasskey.js";
+import { validateHistory } from "../history.js";
 import { fetchOriginalPdf } from "../archiveClient.js";
 import { downloadBlob, sprintDigits } from "../utils.js";
 import { DeveloperPicker } from "./DeveloperDirectory.jsx";
@@ -8,7 +9,7 @@ import "./ExportDialog.css";
 
 const issued = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Kolkata" });
 
-export function ExportDialog({ onClose, onIssue, developer, directory, manualId, scopeLabel, exporting, quarterStart, quarterEnd }) {
+export function ExportDialog({ onClose, onIssue, developer, directory, manualId, missingEmployee, manualEmployee, scopeLabel, sprints, onEmployeeId, exporting, quarterStart, quarterEnd }) {
   const { configApiEnabled: shared, unlock, unlocked, adminRequest, sessionActive } = useConfig();
   const dialog = useRef(null);
   const request = useRef();
@@ -17,6 +18,10 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
   const [error, setError] = useState("");
   const [period, setPeriod] = useState(null);
   const busy = pending || exporting;
+  const [retry, setRetry] = useState(0);
+  const openCount = sprints.filter(s => !s.locked).length;
+  const first = sprintDigits(sprints[0]?.number);
+  const last = sprintDigits(sprints.at(-1)?.number);
   const login = step === "login" || (step === "ready" && !unlocked);
   const developerId = step === "ready" && unlocked && shared && developer?.id;
   const developerRevision = developer?.revision;
@@ -38,13 +43,17 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
     const controller = new AbortController();
     request.current = controller;
     adminRequest("/archive", { action: "period", developerId, developerRevision, quarterStart, quarterEnd })
-      .then(({ revision, reports }) => {
-        if (!Number.isSafeInteger(revision) || revision < 0 || !Array.isArray(reports)) throw new Error("Invalid archive response.");
+      .then(result => {
+        const { revision, reports } = validateHistory(result, developerId, true);
+        if (result.qrRegistration !== true) throw new Error("The archive is not ready to register QR codes. Retry after the server update.");
+        if (reports.some(({ snapshot: { plan } }) => plan.quarterStart !== quarterStart || plan.quarterEnd !== quarterEnd)) {
+          throw new Error("The archive returned a different period. Refresh history before saving.");
+        }
         if (!controller.signal.aborted) setPeriod({ revision, reports: reports.slice().reverse() });
       })
       .catch(err => { if (!controller.signal.aborted) setError(err.message); });
     return () => controller.abort();
-  }, [adminRequest, developerId, developerRevision, quarterStart, quarterEnd]);
+  }, [adminRequest, developerId, developerRevision, quarterStart, quarterEnd, retry]);
 
   async function download(report) {
     const { signal } = request.current;
@@ -67,7 +76,7 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
         return;
       }
       setError("");
-      setStep("login");
+      setStep(unlocked ? "ready" : "login");
     } catch (err) {
       setError(err.message);
     }
@@ -95,19 +104,30 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
   return <dialog ref={dialog} className="card export-dialog" aria-labelledby="export-title" aria-describedby="export-scope"
     onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
     <h2 id="export-title">Export report</h2>
-    <p id="export-scope">{scopeLabel} · {quarterStart} – {quarterEnd}</p>
+    <p>{scopeLabel} · {quarterStart} – {quarterEnd}</p>
+    <div id="export-scope" className="export-dialog__summary">
+      <strong>{sprints.length === 1 ? "Sprint " + first : sprints.length + " sprints · " + first + " – " + last}</strong>
+      {manualId && (!missingEmployee || step !== "role") && <span>Employee ID · {manualId}</span>}
+      {openCount > 0 && <span>{openCount} open. Scores can still change.</span>}
+    </div>
     {step === "role" ? <>
-      <button className="btn export-dialog__role" disabled={busy} onClick={() => onIssue(false)}
+      {missingEmployee && <label className="export-dialog__employee">Employee ID{shared && " for General user"}
+        <input className="input" value={manualEmployee} onChange={e => onEmployeeId(e.target.value)}
+          maxLength={64} autoComplete="off" placeholder="Enter an employee ID" />
+      </label>}
+      <button className="btn export-dialog__role" disabled={busy || !manualId} onClick={() => onIssue(false)}
         aria-label="General user" aria-describedby="export-general">
         General user
-        <span id="export-general">Download an unsigned PDF{shared && " without saving it to the archive"}.</span>
+        <span id="export-general">Download an unsigned copy. No sign-in, private feedback or archive save.</span>
       </button>
-      <button className="btn export-dialog__role" disabled={busy} onClick={chooseAdmin}
+      <button className="btn export-dialog__role" disabled={busy || (!shared && !manualId)} onClick={chooseAdmin}
         aria-label="Admin" aria-describedby="export-admin">
         Admin
-        <span id="export-admin">{shared
-          ? "Enter the passkey to save a signed PDF in private history and download a copy. Admin stays unlocked until you sign out."
-          : "Use your local passphrase to sign and download the PDF."}</span>
+        <span id="export-admin">
+          {!unlocked && (shared ? "Sign in with your Admin passkey. " : "Enter your local passphrase. ")}
+          {shared ? "Sign, save to private history and download a copy." : "Sign and download in this browser."}
+          {shared && !unlocked && " Admin stays unlocked until you sign out."}
+        </span>
       </button>
     </> : login ? (
       <form id="export-login" onSubmit={verify} onChange={() => setError("")}>
@@ -122,8 +142,8 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
         : "Select the developer whose archive will hold this report."}</p>
       <DeveloperPicker {...directory} disabled={busy || directory.disabled} onHistory={null} />
     </> : <p role="status">{shared
-      ? <>Save the signed PDF, scores and feedback in the private archive for <strong>{developer.firstName} {developer.lastName} · {developer.empId}</strong>.</>
-      : "This browser will sign the PDF locally."}</p>}
+      ? <><strong>{developer.firstName} {developer.lastName} · {developer.empId}</strong><br />The signed PDF, scores and feedback will be saved in private history. A copy will download to this device.</>
+      : "This browser will sign and download the PDF. Verification works only in this browser profile."}</p>}
     {developerId && !period && !error && <p role="status">Checking saved reports…</p>}
     {developerId && period && (period.reports.length === 0
       ? <p role="status">No saved reports for this period.</p>
@@ -145,11 +165,12 @@ export function ExportDialog({ onClose, onIssue, developer, directory, manualId,
         })}
       </ul>)}
     {error && <p id="export-error" role="alert">{error}</p>}
+    {error && developerId && !period && <button className="btn" disabled={busy} onClick={() => setRetry(n => n + 1)}>Retry history check</button>}
     <div className="report-actions">
       <button className="btn" disabled={busy} onClick={onClose}>Cancel</button>
       {login && <button className="btn btn--primary" form="export-login" disabled={busy}>{pending ? "Verifying…" : "Continue"}</button>}
       {step === "ready" && unlocked &&
-        <button className="btn btn--primary" autoFocus disabled={busy || (shared && !period)} onClick={() => onIssue(true, period?.revision)}>
+        <button className="btn btn--primary" autoFocus disabled={busy || (shared && !period)} onClick={() => onIssue(true, period)}>
           {exporting ? "Generating…" : shared ? "Save and download" : "Sign and download"}
         </button>}
     </div>

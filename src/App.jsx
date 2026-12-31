@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef, useLayoutEffect, lazy, Suspense } from "react";
 import { createSprint } from "./constants.js";
-import { countWorkingDays, countWorkingDaysInWindow, parseLocalDate, generateSprintPeriods, evaluationEndFrom, effectiveCountStart, isWeekend, formatDate, renumberSprints, sprintLabel, downloadBlob, istDate } from "./utils.js";
+import { validPeriod, countWorkingDays, countWorkingDaysInWindow, parseLocalDate, generateSprintPeriods, evaluationEndFrom, effectiveCountStart, isWeekend, formatDate, renumberSprints, sprintLabel, downloadBlob, istDate } from "./utils.js";
 import { computeSprintResult, computeQuarterlySummary, completedSprints, isPositiveNumber, sprintOverlaps } from "./scoring.js";
 import { devKeyOf, yearOf, canonicalEmpId } from "./restrictedHolidays.js";
 import { useConfig } from "./configStore.jsx";
@@ -20,8 +20,11 @@ import { Framework } from "./components/Framework.jsx";
 import { sprintCompanyHolidays } from "./availability.js";
 import { APP_VERSION } from "./version.js";
 import { DeveloperPicker } from "./components/DeveloperDirectory.jsx";
-import { eligibleDays, reportDays, samePlan, scoringBasis, isEmployed, makeSnapshot, resumeSprints } from "./lifecycle.js";
+import { eligibleDays, reportDays, samePlan, scoringBasis, isEmployed, makeSnapshot, observations, resumeSprints } from "./lifecycle.js";
+import { newReportId } from "./reportSignatures.js";
 import { archivePdf, fetchOriginalPdf } from "./archiveClient.js";
+import pactap from "./pactap.svg";
+import mark from "./pactap-mark.svg";
 import "./App.css";
 
 const AdminConsole = lazy(() => import("./components/AdminConsole.jsx").then(m => ({ default: m.AdminConsole })));
@@ -32,22 +35,30 @@ function feedbackId(personId, start, end, scope, rows) {
 const adminRoute = () => /^#admin(?:\/|$)/.test(window.location.hash) ? window.location.hash.slice(1).split("/")[1] || "home" : "";
 
 const THEME_OPTIONS = [
-  { id: "light", label: "Light", glyph: "L" },
-  { id: "system", label: "System", glyph: "S" },
-  { id: "dark", label: "Dark", glyph: "D" },
+  { id: "light", label: "Light", icon: "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z" },
+  { id: "system", label: "System", icon: "M3 4h18v13H3zM12 17v4m-5 0h10" },
+  { id: "dark", label: "Dark", icon: "M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z" },
 ];
 
+function validDirectory(rows) {
+  return Array.isArray(rows) && rows.every(d => d?.id && d.empId && Number.isInteger(d.revision) &&
+    [d.empId, d.firstName, d.lastName, d.email, d.designation].every(v => typeof v === "string") &&
+    Array.isArray(d.intervals) && d.intervals.every(i => i?.start));
+}
+
 function useTheme() {
-  const [mode, setMode] = useState(() => localStorage.getItem("theme") || "light");
+  const [mode, setMode] = useState(() => {
+    try { return localStorage.getItem("theme") || "light"; } catch { return "light"; }
+  });
   const [resolved, setResolved] = useState(() => {
-    const m = localStorage.getItem("theme") || "light";
+    const m = mode;
     return m === "system"
       ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
       : m;
   });
 
   useEffect(() => {
-    localStorage.setItem("theme", mode);
+    try { localStorage.setItem("theme", mode); } catch { /* Keep the theme in memory. */ }
     if (mode === "system") {
       const mq = window.matchMedia("(prefers-color-scheme: dark)");
       const apply = () => {
@@ -79,7 +90,8 @@ function ThemeToggle({ theme }) {
           title={`${option.label} theme`}
           onClick={() => theme.setMode(option.id)}
         >
-          {option.glyph}
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={option.icon} /></svg>
         </button>
       ))}
     </div>
@@ -182,7 +194,7 @@ function isPristineSprint(s) {
 
 export default function DevEvaluationCalculator() {
   const theme = useTheme();
-  const { config, lock, rhUsage, claimRh, releaseRh, rhWritable, unlocked, configApiEnabled, reportSignature, adminRequest, sessionActive } = useConfig();
+  const { config, configIssue, lock, rhUsage, claimRh, releaseRh, rhWritable, unlocked, configApiEnabled, signLocalReport, adminRequest, sessionActive } = useConfig();
   const holidays = config.holidays || [];
   const holidayNames = config.holidayNames || {};
   const restrictedHolidayPool = config.restrictedHolidayPool || [];
@@ -216,10 +228,12 @@ export default function DevEvaluationCalculator() {
   const historyDeveloper = shared && developers.find(d => d.id === historyId);
   const publicDraft = useRef(null);
   const selected = shared && person && developers.find(d => d.id === person.id && d.revision === person.revision && d.active && !d.pending);
+  const extended = validPeriod(quarterStart, quarterEnd) && !validPeriod(quarterStart, quarterEnd, 92);
+  const periodLabel = extended ? "Multi-quarter" : manualMeta.quarterLabel;
   const reportMeta = shared ? {
     devName: selected ? [selected.firstName, selected.lastName].filter(Boolean).join(" ") : "",
-    empId: selected?.empId || "", doj: selected?.doj || "", quarterLabel: manualMeta.quarterLabel,
-  } : manualMeta;
+    empId: selected?.empId || "", doj: selected?.doj || "", quarterLabel: periodLabel,
+  } : { ...manualMeta, quarterLabel: periodLabel };
 
   useLayoutEffect(() => {
     if (!unlocked) {
@@ -253,15 +267,19 @@ export default function DevEvaluationCalculator() {
     setLoading(true);
     setDirectoryError("");
     adminRequest("/developers").then(data => {
-      if (!Array.isArray(data.developers)) throw new Error("Invalid developer directory.");
+      if (!validDirectory(data.developers)) throw new Error("Invalid developer directory. Refresh and try again.");
       if (!cancelled) setDevelopers(data.developers);
     }).catch(error => {
-      if (!cancelled) setDirectoryError(error.message);
+      if (!cancelled) {
+        setDirectoryError(error.message);
+        notify.error("Could not load developers. " + error.message);
+      }
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [unlocked, shared, refresh, adminRequest]);
+  }, [unlocked, shared, refresh, adminRequest, notify]);
 
   const choose = (developer, mode = "fresh") => {
+    notify.clear();
     if (mode !== "current") {
       setSprints([createSprint()]);
       setQuarterLocked(false);
@@ -286,8 +304,10 @@ export default function DevEvaluationCalculator() {
 
   const totalWorkingDays = useMemo(() => countWorkingDays(quarterStart, quarterEnd, holidays), [quarterStart, quarterEnd, holidays]);
   const dailyRate = totalWorkingDays > 0 ? quarterBase / totalWorkingDays : 0;
-  const scoringError = isPositiveNumber(quarterBase) && isPositiveNumber(dailyCapacity)
-    ? "" : "Base score and daily capacity must both be greater than zero.";
+  const scoringError = configIssue || (quarterStart && quarterEnd && quarterStart <= quarterEnd && !validPeriod(quarterStart, quarterEnd)
+    ? "Choose valid evaluation dates spanning at most 1,096 days."
+    : isPositiveNumber(quarterBase) && isPositiveNumber(dailyCapacity)
+      ? "" : "Base score and daily capacity must both be greater than zero.");
 
   // Entering the evaluation start auto-suggests the end (84 days = 6 fortnightly
   // sprints) until the user edits the end themselves; always editable before lock.
@@ -322,6 +342,7 @@ export default function DevEvaluationCalculator() {
   };
 
   const addSprint = () => {
+    if (quarterLocked || rhBusy) return;
     const last = sprints.at(-1);
     const used = new Set(sprints.map(s => s.number));
     let number = last.number + 1;
@@ -337,7 +358,7 @@ export default function DevEvaluationCalculator() {
 
   const clearHoliday = async (sprint, remove = false) => {
     const { id, restrictedHoliday: date, restrictedHolidayKey: key } = sprint;
-    if (remove && !keepsHolidays(sprints.filter(s => s.id !== id))) return;
+    if (remove && (quarterLocked || rhBusy || sprint.locked || sprints.length <= 1 || !keepsHolidays(sprints.filter(s => s.id !== id)))) return;
     setRhBusy(true);
     try {
       if (date && key) await releaseRh(key, yearOf(date), date);
@@ -468,16 +489,27 @@ export default function DevEvaluationCalculator() {
     });
   }, [sprints, quarterStart, quarterEnd, holidays, selected]);
 
-  const overlaps = useMemo(() => sprintOverlaps(sprintsWithWD), [sprintsWithWD]);
-  const summaryError = scoringError || overlaps.find(Boolean);
+  const sprintErrors = useMemo(() => {
+    const errors = sprintOverlaps(sprintsWithWD);
+    return sprintsWithWD.map((s, i) => {
+      if (s.startDate && s.endDate && s.startDate <= s.endDate && !validPeriod(s.startDate, s.endDate, 367)) {
+        return sprintLabel(s) + " must span at most one year.";
+      }
+      try { observations(s); }
+      catch (error) { return sprintLabel(s) + " · " + error.message; }
+      return errors[i];
+    });
+  }, [sprintsWithWD]);
+  const summaryError = scoringError || sprintErrors.find(Boolean);
+  const lockBasis = selected ? scoringBasis({ quarterStart, quarterEnd, quarterBase, dailyCapacity, config, developer: selected }) : undefined;
   const toggleLock = (i) => {
     const sprintForResult = sprintsWithWD[i];
     if (!sprintForResult.locked && shared && !selected) {
       notify.warning("Select a developer before locking a sprint.");
       return;
     }
-    if (!sprintForResult.locked && (scoringError || overlaps[i])) {
-      notify.error(scoringError || overlaps[i]);
+    if (!sprintForResult.locked && (scoringError || sprintErrors[i])) {
+      notify.error(scoringError || sprintErrors[i]);
       return;
     }
     const zeroConfirmed = Boolean(selected && !sprintForResult.locked && sprintResults[i].noActivity);
@@ -497,12 +529,13 @@ export default function DevEvaluationCalculator() {
         locked: true,
         draft: false,
         lockedResult, zeroConfirmed,
-        lockBasis: selected ? scoringBasis({ quarterStart, quarterEnd, quarterBase, dailyCapacity, config, developer: selected }) : undefined,
+        lockBasis,
       };
     }));
   };
 
   const handleQuarterLock = () => {
+    if (rhBusy) return;
     if (quarterLocked) {          // unlock — leave sprints untouched
       setQuarterLocked(false);
       notify.info("Evaluation period unlocked — edit the dates and re-lock when ready.");
@@ -515,6 +548,10 @@ export default function DevEvaluationCalculator() {
     }
     if (parseLocalDate(quarterStart) > parseLocalDate(quarterEnd)) {
       notify.error("Evaluation start date is after the end date.");
+      return;
+    }
+    if (!totalWorkingDays) {
+      notify.error("Choose an evaluation period with productive days.");
       return;
     }
     // On first lock, scaffold the period into 14-day draft sprints — but only when
@@ -537,7 +574,7 @@ export default function DevEvaluationCalculator() {
     }
     setQuarterLocked(true);
     notify.success(generated > 0
-      ? `Evaluation period locked. Generated ${generated} draft sprint${generated > 1 ? "s" : ""} (${SPRINT_LENGTH_DAYS}-day) — edit or remove any before locking each.`
+      ? `Evaluation period locked. Generated ${generated} draft sprint${generated > 1 ? "s" : ""} (${SPRINT_LENGTH_DAYS}-day).`
       : "Evaluation period locked.");
   };
 
@@ -570,7 +607,8 @@ export default function DevEvaluationCalculator() {
 
   const [exportChoice, setExportChoice] = useState(null);
   const [exporting, setExporting] = useState(false);
-  const [showReports, setShowReports] = useState(() => window.location.hash === "#verify");
+  const [verifyHash, setVerifyHash] = useState("");
+  const [showReports, setShowReports] = useState(false);
   const [provisional, setProvisional] = useState(false);
   const [feedback, setFeedback] = useState({});
   const employee = canonicalEmpId(reportMeta.empId) || reportMeta.empId.trim();
@@ -588,10 +626,18 @@ export default function DevEvaluationCalculator() {
         if (!page) setView("workspace");
         window.scrollTo(0, 0);
       }
-      if (window.location.hash !== "#verify") return;
+      const hash = window.location.hash;
+      setVerifyHash(hash.startsWith("#verify") ? hash : "");
+      if (!hash.startsWith("#verify")) return;
+      setExportChoice(null);
+      setPending(null);
       setView("workspace");
       setShowReports(true);
-      requestAnimationFrame(() => document.getElementById("verify-file")?.focus());
+      requestAnimationFrame(() => {
+        const panel = document.getElementById("verify");
+        panel?.focus({ preventScroll: true });
+        panel?.scrollIntoView({ block: "center" });
+      });
     };
     openVerifier();
     window.addEventListener("hashchange", openVerifier);
@@ -608,7 +654,7 @@ export default function DevEvaluationCalculator() {
     const insights = error ? null : reportInsights({ sprints: included, sprintResults: results, completed: single ? included : completed,
       quarterBase: selected ? days * dailyRate : quarterBase, totalWorkingDays: days });
     return {
-      sprints: included, sprintResults: results, insights, eligible: completed.length, completed, error,
+      sprints: included, sprintResults: results, insights, eligible: completed.length, eligibleTotal: days, completed, error,
       summary: provisional ? computeQuarterlySummary(results, days, dailyRate) : qSummary,
     };
   }, [sprintsWithWD, quarterStart, quarterEnd, today, provisional, single, selected, holidays, eligibleTotal, sprintResults, quarterBase, totalWorkingDays, dailyRate, qSummary, scoringError, summaryError]);
@@ -629,6 +675,7 @@ export default function DevEvaluationCalculator() {
     },
     onSave: async body => {
       const result = await adminRequest("/developers", body);
+      if (!validDirectory(result.developers) || !result.developers.some(d => d.id === result.developer.id)) throw new Error("Refresh the directory to check this save.");
       setDevelopers(result.developers);
       return result;
     },
@@ -642,12 +689,15 @@ export default function DevEvaluationCalculator() {
     const { plan } = snapshot;
     const changed = JSON.stringify(plan.config) !== JSON.stringify(config) ||
       JSON.stringify(plan.intervals) !== JSON.stringify(d.intervals);
-    const alert = changed ? " Rules or employment dates changed. Review and re-lock the rows using current settings." : "";
+    const alert = (snapshot.scope !== "full"
+      ? " Only the included sprints have saved values. Other planned sprints will reopen as blank drafts." : "") +
+      (changed ? " Rules or employment dates changed. Review and re-lock the rows using current settings." : "");
     if (!window.confirm("Replace the workspace with this evaluation for " + d.empId + "? Unsaved changes will be lost." + alert)) return;
+    let changedLeave = false;
     const rows = resumeSprints(snapshot).map(s => {
       const claim = s.restrictedHoliday && rhUsage(devKeyOf(d), yearOf(s.restrictedHoliday));
       const stale = s.restrictedHoliday && claim?.date !== s.restrictedHoliday;
-      if (stale) notify.warning("A holiday claim changed. Review this sprint before locking.");
+      if (stale) changedLeave = true;
       return {
         ...s,
         ...(changed || stale ? { locked: false, lockedResult: null, lockBasis: null, sprintHolidays: null } : {}),
@@ -656,6 +706,7 @@ export default function DevEvaluationCalculator() {
       };
     });
     choose(d, "current");
+    if (changedLeave) notify.warning("A holiday claim changed. Review open sprints before locking.");
     window.location.hash = "workspace";
     setQuarterStart(plan.quarterStart);
     setQuarterEnd(plan.quarterEnd);
@@ -664,22 +715,29 @@ export default function DevEvaluationCalculator() {
     setEndEdited(true);
     setQuarterLocked(true);
     setSprints(rows);
-    setReportMeta(m => ({ ...m, quarterLabel: plan.quarterLabel }));
+    setReportMeta(m => ({ ...m, quarterLabel: plan.quarterLabel === "Multi-quarter" ? "" : plan.quarterLabel }));
     setShowReports(true);
+    setSingle("");
     setProvisional(false);
-    if (snapshot.scope === "full") {
-      const key = feedbackId(d.id, plan.quarterStart, plan.quarterEnd, "full", rows);
-      setFeedback({ [key]: snapshot.feedback });
-    }
+    notify.success("Evaluation restored. Review open sprints before saving another version.");
+    const savedSlots = new Set(snapshot.sprints.map(s => s.slotKey));
+    const restored = rows.filter(s => savedSlots.has(s.slotKey));
+    const key = feedbackId(d.id, plan.quarterStart, plan.quarterEnd, snapshot.scope, restored);
+    setFeedback({ [key]: snapshot.feedback });
   };
   const downloadOriginal = async report => {
     const file = await fetchOriginalPdf(adminRequest, historyDeveloper, report);
     if (sessionActive()) downloadBlob(file.blob, file.filename);
   };
-  const reportError = report.error;
+  const incomplete = report.sprints.find(s => !s.startDate || !s.endDate);
+  const reportError = report.error || (!provisional && incomplete && report.sprints.length > 1
+    ? "Enter both dates for " + sprintLabel(incomplete) + " or remove it before exporting." : "");
   const exportBlocked = rhBusy || (shared && !selected) || Boolean(reportError) || (!provisional && invalidSprint);
   const reportWarnings = [];
   if (reportError) reportWarnings.push(reportError);
+  const staleLock = selected && report.sprints.find(s => s.locked && s.lockBasis && s.lockBasis !== lockBasis);
+  if (staleLock) reportWarnings.push(`The period or scoring rules changed. Review and re-lock ${sprintLabel(staleLock)} before saving as Admin.`);
+  if (!provisional && sprintResults.some(r => r.missingGrade)) reportWarnings.push("Choose a current Code Quality grade for each sprint.");
   if (shared && !selected) reportWarnings.push("Select a developer to archive an Admin report.");
   else if (!reportMeta.empId.trim()) reportWarnings.push("Enter an Employee ID before exporting.");
   if (!totalWorkingDays) reportWarnings.push("Choose an evaluation period with productive days.");
@@ -689,7 +747,8 @@ export default function DevEvaluationCalculator() {
     if (report.insights) reportWarnings.push(...report.insights.warnings);
   }
 
-  const handleExportPdf = async (signed, reviewedRevision) => {
+  const exportEmployee = exportChoice?.manualId || canonicalEmpId(manualMeta.empId) || manualMeta.empId.trim();
+  const handleExportPdf = async (signed, reviewedPeriod) => {
     if (signed !== undefined) setExportChoice(null);
     const generatedAt = new Date();
     const included = report.sprints;
@@ -702,9 +761,10 @@ export default function DevEvaluationCalculator() {
       notify.warning("Lock a sprint with productive days fully inside the evaluation period that ended before today (IST). Re-lock partial scores after changing the period.");
       return;
     }
-    if (exportBlocked || (!reportMeta.empId.trim() && (signed !== undefined || !configApiEnabled)) || !totalWorkingDays || !report.sprintResults.some(r => r.wdTotal > 0)) {
+    if (exportBlocked || (!reportMeta.empId.trim() && signed !== undefined) || !totalWorkingDays || !report.sprintResults.some(r => r.wdTotal > 0)) {
       setAttempted(true); // reveal every missing required field at once
-      const why = !String(reportMeta.empId || "").trim()
+      const why = !quarterStart || !quarterEnd ? "Choose the evaluation start and end dates before exporting."
+        : !String(reportMeta.empId || "").trim()
         ? "Employee ID is required before exporting."
         : "Add the evaluation period and at least one sprint with productive days before exporting.";
       notify.error(reportError || why);
@@ -719,29 +779,36 @@ export default function DevEvaluationCalculator() {
       return;
     }
     setExporting(true);
+    let archived = false;
     try {
+      if (signed && !reportMeta.quarterLabel && shared) throw new Error("Choose the financial quarter in Evaluation Period before saving.");
+      if ([report.summary, ...report.sprintResults].some(row => Object.values(row).some(v => typeof v === "number" && !Number.isFinite(v)))) {
+        throw new Error("Check hours, ticket counts and scores. One or more values are outside the supported range.");
+      }
       const snapshot = signed && shared && makeSnapshot({
         developer: selected, quarterStart, quarterEnd, quarterLabel: reportMeta.quarterLabel, quarterBase,
         dailyCapacity, config, sprints: sprintsWithWD, included, scope, feedback: feedback[feedbackKey],
       });
+      const reportId = await newReportId();
       const link = signed && configApiEnabled
-        ? (await import("./verificationLink.js")).verificationLink(window.location) : {};
+        ? (await import("./verificationLink.js")).verificationLink(window.location, reportId) : {};
       // Lazy-loaded so the ~500 KB PDF stack stays out of the initial bundle.
       const { generateQuarterlyReportPDF } = await import("./pdfReport.js");
       if (unlocked && !sessionActive()) return;
       const issued = snapshot ? {
         sprints: snapshot.sprints, sprintResults: snapshot.sprintResults, summary: snapshot.summary,
-        eligibleTotal: snapshot.eligibleDates.length, individual: scope === "sprint",
+        eligibleTotal: snapshot.eligibleDates.length,
         insights: reportInsights({ sprints: snapshot.sprints, sprintResults: snapshot.sprintResults,
           completed: completedSprints(snapshot.sprints, quarterStart, quarterEnd, today),
           quarterBase: dailyRate * snapshot.eligibleDates.length, totalWorkingDays: snapshot.eligibleDates.length }),
       } : {};
-      const { blob, filename } = generateQuarterlyReportPDF({
+      const { blob, filename } = await generateQuarterlyReportPDF({
         quarterStart, quarterEnd, quarterBase, dailyCapacity, holidayNames, restrictedHolidayPool,
         holidays: provisional ? included.flatMap(s => sprintCompanyHolidays(s)) : holidays,
-        totalWorkingDays, dailyRate, config, ...report, ...issued, ...link,
+        totalWorkingDays, dailyRate, config, ...report, ...issued, ...link, reportId, individual: scope === "sprint",
         reportMeta: { ...reportMeta, ...(signed && feedback[feedbackKey]) }, generatedAt, provisional, signed, shared: configApiEnabled,
       });
+      if (unlocked && !sessionActive()) return;
       if (snapshot) {
         const saved = await archivePdf(adminRequest, snapshot, blob, filename, prior => {
           const prev = prior.snapshot;
@@ -764,19 +831,25 @@ export default function DevEvaluationCalculator() {
             "Enter a reason to save a separate version. The original stays available.",
           ];
           return window.prompt(details.filter(Boolean).join("\n"));
-        }, reviewedRevision);
-        if (!saved || !sessionActive()) return;
+        }, reviewedPeriod, reportId);
+        if (!sessionActive()) return;
+        if (!saved) {
+          notify.info("Save cancelled. The original report is unchanged.");
+          return;
+        }
+        archived = true;
         downloadBlob(saved.blob, saved.filename);
-        notify.success(saved.duplicate ? "Already archived. Downloaded the original signed PDF." : "Signed PDF saved to report history and downloaded.");
+        notify.success(saved.duplicate ? "Already archived. Download started for the signed original." : "Signed PDF saved to report history. Download started.");
         return;
       }
-      if (signed && !await reportSignature(blob, "register")) throw new Error("Admin signature verification failed.");
+      if (signed && !await signLocalReport(blob)) throw new Error("Admin signature verification failed.");
       if (unlocked && !sessionActive()) return;
       downloadBlob(blob, filename);
-      notify.success(signed ? "Admin signature verified. PDF downloaded." : "Unsigned PDF downloaded.");
+      notify.success(signed ? "Admin signature verified. Download started." : "Unsigned PDF download started. No copy was archived.");
     } catch (err) {
-      console.error("PDF export failed:", err);
-      notify.error(`Could not generate PDF: ${err.message}`);
+      if (unlocked && !sessionActive()) return;
+      const message = err instanceof TypeError ? "Could not load the report tools. Check your connection and retry." : err.message;
+      notify.error(archived ? "Report saved. Retry the download from report history." : "Could not generate PDF: " + message);
     } finally {
       setExporting(false);
     }
@@ -806,15 +879,10 @@ export default function DevEvaluationCalculator() {
         ) : <>
         <header className="topbar">
           <div className="brand">
-            <div className="brand__mark" aria-hidden="true">DE</div>
-            <div>
-              <div className="eyebrow">Developer Sprint Evaluation</div>
-              <h1 className="topbar__title">Performance Evaluation Centre</h1>
-              <p className="topbar__subtitle">Pro-rata scoring, sprint accountability, and quarterly rollup in one workspace.</p>
-            </div>
-          </div>
-          <Clock onDate={setToday} />
-          <div className="topbar__actions">
+            <picture className="pactap-logo">
+              <source media="(max-width: 780px)" srcSet={mark} />
+              <img src={pactap} alt="Pactap" />
+            </picture>
             <div className="view-tabs" role="tablist" aria-label="View">
               <button
                 role="tab" aria-selected={view === "workspace"}
@@ -838,21 +906,31 @@ export default function DevEvaluationCalculator() {
                 Framework
               </button>
             </div>
-            {view === "workspace" && (
-              <button className="btn btn--primary reports-toggle" aria-controls="reports" aria-expanded={showReports}
-                onClick={() => setShowReports(open => !open)}>
-                Reports <span aria-hidden="true">{showReports ? "▴" : "▾"}</span>
-              </button>
-            )}
-            <a className="btn admin-entry" href="#admin">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <path d="M12 3 4 6v5c0 5 4 8 8 10 4-2 8-5 8-10V6z" />
-                {unlocked && <path d="m8 11 3 3 5-5" />}
-              </svg>
-              {unlocked ? "Admin console" : "Admin sign in"}
-            </a>
-            {unlocked && <button className="btn" onClick={signOut}>Sign out</button>}
-            <ThemeToggle theme={theme} />
+          </div>
+          <Clock onDate={setToday} />
+          <ThemeToggle theme={theme} />
+          <div className="page-heading">
+            <div>
+              <div className="eyebrow">Developer Sprint Evaluation</div>
+              <h1 className="topbar__title">Performance Evaluation Centre</h1>
+              <p className="topbar__subtitle">Pro-rata scoring, sprint accountability, and quarterly rollup in one workspace.</p>
+            </div>
+            <div className="topbar__actions">
+              <a className="btn admin-entry" href="#admin">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path d="M12 3 4 6v5c0 5 4 8 8 10 4-2 8-5 8-10V6z" />
+                  {unlocked && <path d="m8 11 3 3 5-5" />}
+                </svg>
+                {unlocked ? "Admin console" : "Admin sign in"}
+              </a>
+              {unlocked && <button className="btn" onClick={signOut}>Sign out</button>}
+              {view === "workspace" && (
+                <button className="btn btn--primary reports-toggle" aria-controls="reports" aria-expanded={showReports}
+                  onClick={() => setShowReports(open => !open)}>
+                  Reports <span aria-hidden="true">{showReports ? "▴" : "▾"}</span>
+                </button>
+              )}
+            </div>
           </div>
         </header>
 
@@ -860,7 +938,7 @@ export default function DevEvaluationCalculator() {
         <>
         {showReports && (
           <section id="reports" className="reports" aria-label="PDF reports">
-            <ReportTools {...scopeProps} total={sprints.length}
+            <ReportTools key={selected?.id ?? "guest"} verifyHash={verifyHash} {...scopeProps} total={sprints.length}
               locked={lockedCount} eligible={report.eligible} exporting={exporting}
               blocked={exportBlocked} onExport={() => handleExportPdf()}
               employee={employee} feedback={feedback[feedbackKey] || {}}
@@ -879,8 +957,9 @@ export default function DevEvaluationCalculator() {
           <QuarterConfig
             quarterStart={quarterStart} quarterEnd={quarterEnd}
             quarterBase={quarterBase} dailyCapacity={dailyCapacity} scoringError={scoringError}
-            quarterLabel={reportMeta.quarterLabel}
+            quarterLabel={reportMeta.quarterLabel} extended={extended}
             quarterLocked={quarterLocked}
+            rhBusy={rhBusy}
             totalWorkingDays={totalWorkingDays} dailyRate={dailyRate}
             sprintCount={sprints.length}
             holidays={holidays}
@@ -938,7 +1017,7 @@ export default function DevEvaluationCalculator() {
           {selected && quarterStart && <button className="btn btn--sm" disabled={rhBusy || exporting} onClick={() => setPending(selected)}>New evaluation</button>}
           {person && !selected && !loading && <p role="alert">This profile changed. Select the updated record to review your evaluation.</p>}
           {selected && <small>Joined {formatDate(selected.doj)} · {eligibleTotal} eligible days · {(eligibleTotal * dailyRate).toFixed(2)} available points</small>}
-        </section> : <ReportDetails meta={reportMeta} onChange={setReportMeta} attempted={attempted} />}
+        </section> : <ReportDetails meta={manualMeta} onChange={setReportMeta} attempted={attempted} />}
 
         <ConfigGlance quarterStart={quarterStart} quarterEnd={quarterEnd} />
 
@@ -949,7 +1028,11 @@ export default function DevEvaluationCalculator() {
               <div className="eyebrow">Sprint Ledger</div>
               <h2>Evaluation Workspace</h2>
             </div>
-            <button className="add-sprint-btn" onClick={addSprint}>Add sprint</button>
+            <div className="sprint-actions">
+              {quarterLocked && <span id="sprint-lock-hint">Unlock the evaluation period to add or remove sprints.</span>}
+              <button className="btn btn--primary" disabled={quarterLocked || rhBusy}
+                aria-describedby={quarterLocked ? "sprint-lock-hint" : undefined} onClick={addSprint}>Add sprint</button>
+            </div>
           </div>
 
           <div className="sprint-grid">
@@ -971,13 +1054,13 @@ export default function DevEvaluationCalculator() {
                 rhWritable={rhWritable && (!shared || !!selected)}
                 rhBusy={rhBusy}
                 reversed={reversedDates[idx]}
-                overlap={overlaps[idx]}
+                overlap={sprintErrors[idx]}
                 scoringError={scoringError}
                 onUpdate={(f, v) => updateSprint(idx, f, v)}
                 onSetRestrictedHoliday={(date) => setSprintRestrictedHoliday(idx, date)}
                 onToggleLock={() => toggleLock(idx)}
                 onRemove={() => clearHoliday(s, true)}
-                canRemove={sprints.length > 1 && !s.locked}
+                canRemove={!quarterLocked && sprints.length > 1 && !s.locked}
               />
             ))}
           </div>
@@ -1025,13 +1108,15 @@ export default function DevEvaluationCalculator() {
         {exportChoice && <ExportDialog quarterStart={quarterStart} quarterEnd={quarterEnd}
           scopeLabel={scope === "full" ? "Full evaluation" : scope === "sprint" ? "Individual sprint" : "Provisional progress"}
           onClose={() => setExportChoice(null)} onIssue={handleExportPdf} exporting={exporting}
-          developer={selected || null} manualId={exportChoice.manualId}
+          developer={selected || null} manualId={exportEmployee} missingEmployee={!exportChoice.manualId} manualEmployee={manualMeta.empId} sprints={report.sprints}
+          onEmployeeId={empId => setReportMeta(meta => ({ ...meta, empId }))}
           directory={{
             ...directory,
-            developers: developers.filter(d => !exportChoice.manualId || d.empId === exportChoice.manualId),
+            developers: developers.filter(d => !exportEmployee || d.empId === exportEmployee),
             onManage: () => { setExportChoice(null); directory.onManage(); },
             onSelect: d => {
-              if (exportChoice.manualId && d.empId !== exportChoice.manualId) return;
+              if (exportEmployee && d.empId !== exportEmployee) return;
+              notify.clear();
               setPerson(d);
               const notes = feedback[exportChoice.feedbackKey];
               if (notes && d.empId === exportChoice.manualId) {
@@ -1041,19 +1126,28 @@ export default function DevEvaluationCalculator() {
             },
           }} />}
         </>}
-        {shared && pending && <dialog className="card switch-developer" aria-labelledby="switch-title"
-          ref={el => { if (el && !el.open) el.showModal(); }} onCancel={() => setPending(null)}>
-          <h2 id="switch-title">Evaluate {pending.firstName} {pending.lastName} · {pending.empId}?</h2>
-          <p>Starting fresh clears the workspace. Saved reports and recorded leave stay in place.</p>
-          {selected?.id !== pending.id && quarterStart && <p>Keep period setup carries over only dates, quarter, base and capacity.</p>}
-          <div className="report-actions">
-            <button className="btn" onClick={() => setPending(null)}>Cancel</button>
-            <button className="btn" onClick={() => choose(pending)}>Start fresh</button>
-            {selected?.id !== pending.id && quarterStart &&
-              <button className="btn" onClick={() => choose(pending, "period")}>Keep period setup</button>}
-            {selected?.id !== pending.id && (!person ? !manualMeta.empId || canonicalEmpId(manualMeta.empId) === pending.empId : person.id === pending.id) &&
-              <button className="btn btn--primary" onClick={() => choose(pending, "current")}>Use current evaluation</button>}
-          </div>
+        {shared && pending && <dialog className="card switch-developer" aria-labelledby="switch-title" aria-describedby="switch-note"
+          ref={el => { if (el && !el.open) { el.showModal(); el.querySelector(".switch-cancel").focus({ preventScroll: true }); } }} onCancel={() => setPending(null)}>
+          <h2 id="switch-title">Evaluate {pending.firstName} {pending.lastName} <span>· {pending.empId}</span></h2>
+          <p id="switch-note">Saved reports and leave won’t change.</p>
+          {selected?.id !== pending.id && (!person ? !manualMeta.empId || canonicalEmpId(manualMeta.empId) === pending.empId : person.id === pending.id) &&
+            <button className="btn switch-choice" onClick={() => choose(pending, "current")}
+              aria-label="Use current evaluation" aria-describedby="switch-current">
+              Use current evaluation
+              <span id="switch-current">Keep the period and sprint entries.</span>
+            </button>}
+          {selected?.id !== pending.id && quarterStart &&
+            <button className="btn switch-choice" onClick={() => choose(pending, "period")}
+              aria-label="Keep period setup" aria-describedby="switch-period">
+              Keep period setup
+              <span id="switch-period">Dates, quarter, base and capacity only.</span>
+            </button>}
+          <button className="btn switch-choice" onClick={() => choose(pending)}
+            aria-label="Start fresh" aria-describedby="switch-fresh">
+            Start fresh
+            <span id="switch-fresh">Reset the period and clear all entries.</span>
+          </button>
+          <button className="btn switch-cancel" onClick={() => setPending(null)}>Cancel</button>
         </dialog>}
         <footer className="app__footer">
           Performance Evaluation Centre · v{APP_VERSION}

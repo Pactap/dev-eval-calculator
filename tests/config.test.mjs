@@ -66,6 +66,15 @@ test("migration preserves renamed and re-ranged bands", () => {
   assert.deepEqual(upgradeBands("efficiencyBands", custom), custom);
 });
 
+test("legacy migration preserves every shared neighbour, including duplicate thresholds", () => {
+  const bands = [
+    { label: "71-80%", min: 71, max: 80, multiplier: 1 },
+    { label: "70% and Below", min: 0, max: 71, multiplier: 0 },
+    { label: "Custom", min: 10, max: 71, multiplier: 1 },
+  ];
+  for (const rows of [bands, bands.toReversed()]) assert.deepEqual(upgradeBands("efficiencyBands", rows), rows);
+});
+
 test("invalid calendar dates are rejected for every holiday import", () => {
   const row = { date: "2026-02-29", employeeId: "TEST1", name: "Leap day" };
   assert.throws(() => validateConfig({ restrictedHolidayPool: [row] }), /YYYY-MM-DD/);

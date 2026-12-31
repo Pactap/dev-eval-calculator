@@ -1,15 +1,15 @@
 import { createSprint } from "./constants.js";
-import { reviveConfig } from "./configValidation.js";
+import { configProblem, reviveConfig } from "./configValidation.js";
 import { computeSprintResult, computeQuarterlySummary, isPositiveNumber } from "./scoring.js";
 import { devKeyOf } from "./restrictedHolidays.js";
-import { countWorkingDays, effectiveCountStart, isISODate, istDate, parseLocalDate, toISO } from "./utils.js";
+import { countWorkingDays, effectiveCountStart, validPeriod, istDate, parseLocalDate, sprintLabel, toISO } from "./utils.js";
 
 export function isEmployed(developer, date) {
   return !developer || developer.intervals.some(({ start, end }) => date >= start && (!end || date <= end));
 }
 
 export function eligibleDays(start, end, holidays, developer) {
-  if (!isISODate(start) || !isISODate(end)) return [];
+  if (!validPeriod(start, end)) return [];
   const excluded = new Set(holidays);
   const last = parseLocalDate(end);
   const days = [];
@@ -43,8 +43,11 @@ const slotKey = s => `${s.startDate}/${s.endDate}`;
 const byStart = (a, b) => a.startDate.localeCompare(b.startDate) || a.endDate.localeCompare(b.endDate);
 
 function validRange(start, end) {
-  return isISODate(start) && isISODate(end) && end >= start &&
-    Date.parse(end) - Date.parse(start) <= 366 * 86400000;
+  return validPeriod(start, end, 367);
+}
+
+function sprintCalendar(holidays, restrictedHoliday) {
+  return restrictedHoliday ? [...holidays, restrictedHoliday] : holidays;
 }
 
 function checkRange(start, end) {
@@ -63,10 +66,10 @@ export function observations(s, normalize = false) {
   for (const key of ["completedHours", "collaborationHours", "assignedTickets", "closedTickets", "reopenedTickets"]) {
     const value = s[key] === undefined ? "" : s[key];
     if (value !== "" && !((typeof value === "number" ||
-        (typeof value === "string" && /^\d*\.?\d+(?:e[+-]?\d+)?$/i.test(value))) &&
+        (typeof value === "string" && /^(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(value))) &&
         Number.isFinite(Number(value)) && Number(value) >= 0 &&
         (key.endsWith("Hours") || Number.isSafeInteger(Number(value))))) {
-      throw new Error(`Invalid ${key}. Enter non-negative hours and whole ticket counts.`);
+      throw new Error(`Invalid ${key.replace(/[A-Z]/g, c => " " + c.toLowerCase())}. Enter non-negative hours and whole ticket counts.`);
     }
     raw[key] = normalize && value !== "" ? String(Number(value)) : value;
   }
@@ -76,7 +79,7 @@ export function observations(s, normalize = false) {
 export function makeSnapshot({ developer, quarterStart, quarterEnd, quarterLabel, quarterBase,
   dailyCapacity, config, sprints, included = sprints, scope, feedback = {} }) {
   if (!developer?.id || !developer.intervals?.length) throw new Error("Choose a developer.");
-  checkRange(quarterStart, quarterEnd);
+  if (!validPeriod(quarterStart, quarterEnd)) throw new Error("Use ordered evaluation dates spanning at most 1,096 days.");
   if (!note(quarterLabel).trim()) throw new Error("Choose a financial quarter.");
   if (!isPositiveNumber(quarterBase) || !isPositiveNumber(dailyCapacity)) throw new Error("Check base and capacity.");
   if (!Array.isArray(sprints) || !sprints.length || sprints.length > 999 ||
@@ -85,16 +88,16 @@ export function makeSnapshot({ developer, quarterStart, quarterEnd, quarterLabel
     throw new Error("Invalid sprint plan or report scope.");
   }
   config = reviveConfig(config);
-  const weights = Object.values(config.weights);
-  if (weights.some(w => w < 0) || Math.abs(weights.reduce((a, b) => a + b) - 1) > 1e-9) {
-    throw new Error("Scoring weights must total 100%.");
-  }
+  const issue = configProblem(config);
+  if (issue) throw new Error(issue);
   const { id, revision, firstName, lastName, empId, designation, doj } = developer;
   const intervals = developer.intervals.map(({ start, end }) => ({ start, end }));
   const profile = { id, revision, firstName, lastName, empId, designation, doj };
   const totalWorkingDays = countWorkingDays(quarterStart, quarterEnd, config.holidays);
   if (!totalWorkingDays) throw new Error("No company working days in this period.");
   const dailyRate = quarterBase / totalWorkingDays;
+  // Preserve the original snapshot format for periods supported before multi-year reports.
+  const legacyCalendar = validRange(quarterStart, quarterEnd);
   const basis = scoringBasis({ quarterStart, quarterEnd, quarterBase, dailyCapacity, config, developer });
   const selected = new Map(included.map(s => [slotKey(s), s]));
   const numbers = new Set();
@@ -138,12 +141,12 @@ export function makeSnapshot({ developer, quarterStart, quarterEnd, quarterLabel
           [...claimed].some(date => date.startsWith(year))) throw new Error("Check restricted holiday dates and annual quota.");
       claimed.add(restrictedHoliday);
     }
-    const sprintHolidays = restrictedHoliday ? [...config.holidays, restrictedHoliday] : config.holidays;
+    const sprintHolidays = sprintCalendar(config.holidays, restrictedHoliday);
     const days = dates.filter(d => d !== restrictedHoliday && d >= quarterStart && d <= quarterEnd);
     const workingDays = String(dates.length - Number(Boolean(restrictedHoliday)));
     const row = { ...slot, nickname: note(source.nickname), ...observations(source),
       codeQuality: note(source.codeQuality), zeroConfirmed: source.zeroConfirmed === true,
-      restrictedHoliday, days, sprintHolidays, workingDays, workingDaysTotal: workingDays,
+      restrictedHoliday, days, sprintHolidays: legacyCalendar ? sprintHolidays : undefined, workingDays, workingDaysTotal: workingDays,
       workingDaysInQuarter: String(days.length), locked: source.locked === true };
     const result = computeSprintResult(row, dailyRate, dailyCapacity, config);
     if (result.missingGrade || Object.values(result).some(v => typeof v === "number" && !Number.isFinite(v))) {
@@ -154,7 +157,7 @@ export function makeSnapshot({ developer, quarterStart, quarterEnd, quarterLabel
           (source.sprintHolidays && !same(source.sprintHolidays, sprintHolidays)) ||
           (source.sharesStartBoundary != null && source.sharesStartBoundary !== slot.sharesStartBoundary) ||
           (source.lockedResult && !same({ ...source.lockedResult, name: result.name }, result))) {
-        throw new Error("The locked score or basis changed. Review and re-lock the sprint.");
+        throw new Error(`The locked score or basis changed. Review and re-lock ${sprintLabel(source)}.`);
       }
       row.lockedResult = result;
     }
@@ -165,6 +168,7 @@ export function makeSnapshot({ developer, quarterStart, quarterEnd, quarterLabel
   if (rows.length !== included.length || selected.size !== included.length) throw new Error("Check duplicate or unplanned sprints.");
   const eligibleDates = reportDays(quarterStart, quarterEnd, config.holidays, developer, rows);
   const summary = computeQuarterlySummary(sprintResults, eligibleDates.length, dailyRate);
+  if (!Object.values(summary).every(Number.isFinite)) throw new Error("Report totals exceed the supported range. Reduce the base or sprint values.");
   const plan = { quarterStart, quarterEnd, quarterLabel, quarterBase,
     dailyCapacity, config, intervals, slots };
   // JSON stores open-ended band maxima as null. reviveConfig restores them for scoring.
@@ -227,6 +231,7 @@ export function resumeSprints({ plan, developer, sprints }) {
     const row = sprints.find(s => s.slotKey === slot.slotKey);
     if (!row) return createSprint({ ...slot, draft: true });
     return createSprint({ ...row, lockBasis: row.locked ? lockBasis : null,
+      sprintHolidays: row.sprintHolidays ?? sprintCalendar(plan.config.holidays, row.restrictedHoliday),
       restrictedHolidayKey: row.restrictedHoliday ? devKeyOf(developer) : "" });
   });
 }

@@ -21,25 +21,25 @@ function ScoreTrend({ rows }) {
   return (
     <svg viewBox="0 0 266 128" textAnchor="middle" fontSize="12" aria-hidden="true">
       <polyline points={flat ? `6,${target} 260,${target}` : rows.map((r, i) => `${x(i)},${y(r.bp)}`).join(" ")}
-        fill="none" stroke="#cbd5e1" strokeDasharray="4 4" opacity=".7" />
-      <line x1="179" x2="198" y1="8" y2="8" stroke="#cbd5e1" strokeDasharray="4 4" />
-      <text x="203" y="12" textAnchor="start" fill="#cbd5e1" fontSize="11">
+        fill="none" stroke="#e2efe6" strokeDasharray="4 4" opacity=".7" />
+      <line x1="179" x2="198" y1="8" y2="8" stroke="#e2efe6" strokeDasharray="4 4" />
+      <text x="203" y="12" textAnchor="start" fill="#e2efe6" fontSize="12">
         Base {flat && Number(rows[0].bp.toFixed(2))}
       </text>
       {rows.slice(1).map((r, i) => {
         const draft = !r.locked || !rows[i].locked;
         return <line key={r.id} x1={x(i)} x2={x(i + 1)} y1={y(rows[i].total)} y2={y(r.total)}
-          stroke={draft ? "#ffd693" : "#84ceff"} strokeWidth="3" strokeDasharray={draft ? "5 4" : undefined} />;
+          stroke={draft ? "#ffd693" : "#adf5cf"} strokeWidth="3" strokeDasharray={draft ? "5 4" : undefined} />;
       })}
       {rows.map((r, i) => {
         const show = i === last || (i % labelStep === 0 && i <= last - labelStep);
         const cy = y(r.total);
         return <g key={r.id}>
-          <circle cx={x(i)} cy={cy} r={last > 12 ? 2 : 4} fill={r.locked ? "#84ceff" : "#ffd693"} stroke="#102747" />
+          <circle cx={x(i)} cy={cy} r={last > 12 ? 2 : 4} fill={r.locked ? "#adf5cf" : "#ffd693"} stroke="#17432f" />
           {show && <>
-            <text x={x(i)} y={cy + (cy > y(r.bp) ? 16 : -9)} fill="white" fontWeight="700"
-              paintOrder="stroke" stroke="#102747" strokeWidth="3">{r.total.toFixed(1)}</text>
-            <text x={x(i)} y="122" fill={r.locked ? "#d1def4" : "#ffd693"}>{r.id}{!r.locked && " open"}</text>
+            <text x={x(i)} y={cy + (cy > y(r.bp) ? 16 : -9)} fill="white" fontWeight="600"
+              paintOrder="stroke" stroke="#17432f" strokeWidth="3">{r.total.toFixed(1)}</text>
+            <text x={x(i)} y="122" fill={r.locked ? "#e2efe6" : "#ffd693"}>{r.id}{!r.locked && " open"}</text>
           </>}
         </g>;
       })}

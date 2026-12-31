@@ -1,10 +1,10 @@
 import { reviveConfig, validateConfig } from "../src/configValidation.js";
 import { DEFAULT_CONFIG } from "../src/constants.js";
 import { approvalError, assembleSnapshots, observations, recheckSnapshot, samePlan, scoringBasis } from "../src/lifecycle.js";
-import { fingerprint } from "../src/reportSignatures.js";
+import { fingerprint, validReportId } from "../src/reportSignatures.js";
 import { normalizeEmpId } from "../src/restrictedHolidays.js";
 import { completedSprints } from "../src/scoring.js";
-import { isISODate, istDate } from "../src/utils.js";
+import { isISODate, istDate, validPeriod } from "../src/utils.js";
 import { readDevelopers } from "./directory.js";
 import { DOCUMENT_LIMIT } from "./storage.js";
 
@@ -87,23 +87,44 @@ function resultOf(selected) {
   return assembleSnapshots(selected.map(r => r.snapshot));
 }
 
+// Check the jsPDF export format on issuance only. Historical files retain their original bytes.
+function validOriginal(binary, verificationId, origins) {
+  const trailer = /\n\/ID \[ <([A-F0-9]{32})> <\1> \]\n>>\nstartxref\n(\d+)\n%%EOF\s*$/.exec(binary.slice(-256));
+  if (!/^%PDF-\d\.\d\n/.test(binary) || !trailer || !binary.startsWith("xref\n0 ", Number(trailer[2]))) return false;
+  if (verificationId !== undefined && (!validReportId(verificationId) || verificationId !== trailer[1])) return false;
+
+  const link = "\n<</Type /Annot /Subtype /Link /Rect [";
+  const start = binary.indexOf(link);
+  if (start < 0) return verificationId === undefined;
+  if (binary.indexOf(link, start + 1) >= 0) return false;
+  const uri = /\/A <<\/S \/URI \/URI \(([^()\r\n]+)\) >> >>/.exec(binary.slice(start, start + 4096));
+  if (!uri) return false;
+  let url;
+  try { url = new URL(uri[1]); } catch { return false; }
+  const hash = verificationId === undefined ? "#verify" : "#verify/" + verificationId;
+  return ["http:", "https:"].includes(url.protocol) && uri[1] === url.origin + url.pathname + hash &&
+    (origins || "").split(",").some(origin => origin.trim() === url.origin);
+}
+
 async function save(store, data, developer, ledger, key, state, loadReports, reason) {
-  const { pdf, expectedRevision, reviewedRevision } = data;
+  const { pdf, expectedRevision, reviewedRevision, verificationId } = data;
   if (!developer.active || developer.pending) return conflict("Select an active developer.");
-  if (reviewedRevision !== undefined && reviewedRevision !== state.revision) return stale();
+  if ((verificationId !== undefined || reviewedRevision !== undefined) && reviewedRevision !== state.revision) return stale();
   if (typeof data.filename !== "string" || !/^[^\\/:*?"<>|\u0000-\u001f]{1,200}\.pdf$/i.test(data.filename)) {
     return error("Use a PDF filename without a path.");
   }
   if (typeof pdf !== "string" || pdf.length > Math.ceil(PDF_LIMIT / 3) * 4) return error("PDF limit is 5 MiB.", 413);
   let binary;
   try { binary = atob(pdf); } catch { return error("Invalid PDF encoding."); }
-  if (binary.length > PDF_LIMIT || !binary.startsWith("%PDF-") || !binary.trimEnd().endsWith("%%EOF")) {
-    return error("Expected an original PDF.");
+  if (binary.length > PDF_LIMIT) return error("PDF limit is 5 MiB.", 413);
+  if (!validOriginal(binary, verificationId, store.env.ALLOWED_ORIGINS)) {
+    return error("Expected an original PDF with a matching verification link.");
   }
   let snapshot;
   try {
+    const { plan, sprints } = data.snapshot;
     if (size(data.snapshot) > 256 * 1024 ||
-        size(data.snapshot.plan.config.holidays) * data.snapshot.sprints.length > 256 * 1024) {
+        (validPeriod(plan.quarterStart, plan.quarterEnd, 367) && size(plan.config.holidays) * sprints.length > 256 * 1024)) {
       return error("Snapshot limit is 256 KiB.", 413);
     }
     snapshot = recheckSnapshot(data.snapshot, developer);
@@ -160,9 +181,14 @@ async function save(store, data, developer, ledger, key, state, loadReports, rea
     return error("Developer archive is full. Contact the administrator.", 413);
   }
   const records = { [key]: state, [snapshotKey(id)]: { snapshot, workIds } };
+  if (verificationId !== undefined) {
+    const qrKey = "qr:" + verificationId;
+    if (await store.ctx.storage.get(qrKey) !== undefined) return conflict("Report ID already registered. Generate again.");
+    records[qrKey] = sha256;
+  }
   for (let i = 0; i < chunks; i++) records[chunkKey(id, i)] = bytes.slice(i * CHUNK, (i + 1) * CHUNK);
   if (!await store.report(sha256, records)) return error("Report signing failed.", 503);
-  return Response.json({ id, filename, pdf, sha256, verified: true, duplicate: false });
+  return Response.json({ id, filename, pdf, sha256, verificationId, verified: true, duplicate: false });
 }
 
 export async function archive(store, data, ledger) {
@@ -207,7 +233,7 @@ export async function archive(store, data, ledger) {
     if (!isISODate(quarterStart) || !isISODate(quarterEnd) || quarterEnd < quarterStart) return error("Check the evaluation dates.");
     if (expectedRevision !== undefined && expectedRevision !== state.revision) return stale();
     const reports = await loadReports(state.reports.filter(r => r.period === period(data)));
-    return Response.json({ revision: state.revision, reports });
+    return Response.json({ revision: state.revision, reports, qrRegistration: true });
   }
   if (action === "history") {
     const reports = await loadReports(state.reports);
